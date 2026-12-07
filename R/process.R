@@ -2596,42 +2596,6 @@ process_taxonomic_updates <- function(data, metadata) {
 
 }
 
-# Ranks at or below species, whose names are binomials or trinomials and so are
-# matched against the taxon list in full. Names at any coarser rank are matched
-# on their first word alone -- see `util_name_to_match_to()`.
-#
-# The list is botanical, which is a limitation rather than a decision. The
-# invertebrate ranks used by `ausinvertraits.build` (subfamily, suborder,
-# subgenus, superfamily, supertribe, tribe) are all coarser than species, so
-# first-word matching is right for them -- but a rank *below* species that is
-# missing here would be silently truncated to its genus. Moving this into the
-# schema is tracked as part of #225; `test-taxonomic-resolution.R` pins the
-# behaviour meanwhile.
-ranks_at_or_below_species <-
-  c("species", "subspecies", "series", "variety", "form")
-
-
-#' Find the part of a taxon name that matches can be made against
-#'
-#' Names at or below species rank are matched in full; names at coarser ranks
-#' (genus, family, order, and the invertebrate ranks) are matched on their
-#' first word, since that is the only part naming the taxon. A bracketed
-#' qualifier -- `Acacia sp. [Kimberley]` -- is dropped either way.
-#'
-#' @param taxon_name Character vector of taxon names
-#' @param taxon_rank Character vector of ranks, the same length as `taxon_name`
-#'
-#' @return Character vector of names to match against the taxon list
-#' @keywords internal
-util_name_to_match_to <- function(taxon_name, taxon_rank) {
-  ifelse(
-    !taxon_rank %in% ranks_at_or_below_species,
-    stringr::word(taxon_name, 1),
-    stringr::str_replace(taxon_name, " \\[.+", "")
-  )
-}
-
-
 #' Apply taxonomic updates to a processed dataset
 #'
 #' Applies the taxon list to a dataset processed by [dataset_process()].
@@ -2684,33 +2648,17 @@ dataset_update_taxonomy <- function(database_raw, taxa) {
 
   species_tmp <-
     database_raw$traits %>%
-    dplyr::select(dplyr::all_of(c("taxon_name", "taxonomic_resolution"))) %>%
+    dplyr::select(dplyr::all_of(c("taxon_name"))) %>%
     dplyr::distinct() %>%
     util_df_convert_character() %>%
-    dplyr::mutate(
-      # If no taxonomic resolution is specified from taxonomic_updates,
-      # then the name's taxonomic resolution is the taxon_rank for the taxon name
-      taxonomic_resolution = ifelse(
-        .data$taxon_name %in% taxa$aligned_name,
-        taxa$taxon_rank[match(.data$taxon_name, taxa$aligned_name)],
-        .data$taxonomic_resolution),
-      taxon_rank = .data$taxonomic_resolution,
-      # Create variable `name_to_match_to` which specifies the part of the taxon name to which matches can be made
-      # This step requires `taxon_rank`
-      name_to_match_to =
-        util_name_to_match_to(.data$taxon_name, .data$taxon_rank)
-    ) %>%
-    # Remove `taxon_rank`, as it is about to be merged back in, but matches will now be possible to more rows
-    dplyr::select(-dplyr::any_of(c("taxon_rank", "taxonomic_resolution"))) %>%
-    util_df_convert_character() %>%
-    # Merge in all data from taxa
+    # Merge in all data from taxa, matching each name in full whatever its rank
     dplyr::left_join(by = c("taxon_name"),
       taxa %>% dplyr::select(-dplyr::any_of(dplyr::contains("align"))) %>%
               dplyr::distinct(.data$taxon_name, .keep_all = TRUE) %>%
               util_df_convert_character()
     ) %>%
     dplyr::arrange(.data$taxon_name) %>%
-    dplyr::select(-dplyr::any_of(c("name_to_match_to", "aligned_name")))
+    dplyr::select(-dplyr::any_of(c("aligned_name")))
 
   database_raw$taxa <-
     species_tmp %>%

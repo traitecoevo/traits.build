@@ -442,6 +442,58 @@ util_trait_value_term_order <- function(resource_metadata) {
   order
 }
 
+#' Taxonomic ranks counted as a species or a taxon within a species
+#'
+#' [dataset_new_taxa_trait_combinations()], and so the dataset report, counts
+#' the taxon by trait combinations a dataset adds only for accepted taxa at one
+#' of these ranks. The default is held in the schema, as the `default` of
+#' `species_or_below_ranks` among the database's metadata: species, subspecies,
+#' variety and form. A database whose taxon list writes its ranks differently
+#' sets its own list as `species_or_below_ranks` in the `metadata` block of its
+#' `config/metadata.yml`:
+#'
+#' ```
+#' metadata:
+#'   species_or_below_ranks: [species, subspecies]
+#' ```
+#'
+#' The list replaces the default rather than adding to it. The setting is copied
+#' into the built database's `metadata` with the rest of that block, which is
+#' where this function reads it from.
+#'
+#' @param resource_metadata The `metadata` of a built database, or the
+#'   `metadata` block of the database's `config/metadata.yml`. `NULL` (the
+#'   default) gives the schema's default.
+#'
+#' @return A character vector of ranks
+#' @keywords internal
+util_species_or_below_ranks <- function(resource_metadata = NULL) {
+
+  ranks <- resource_metadata[["species_or_below_ranks"]]
+
+  if (is.null(ranks) || (is.atomic(ranks) && length(ranks) == 1 && is.na(ranks))) {
+    documented <- get_schema(subsection = "database")[["elements"]][["metadata"]][["elements"]]
+    return(as.character(unlist(documented[["species_or_below_ranks"]][["default"]])))
+  }
+
+  # A list of ranks read from YAML is a character vector, or a list of strings
+  # where the metadata was not simplified on reading
+  is_strings <-
+    length(ranks) > 0 && is.null(names(ranks)) &&
+    all(vapply(ranks, function(x) is.character(x) && length(x) == 1 && !is.na(x), logical(1)))
+  ranks <- if (is_strings) trimws(unlist(ranks)) else character()
+
+  if (length(ranks) == 0 || any(!nzchar(ranks))) {
+    stop(
+      "`species_or_below_ranks` in the `metadata` block of `config/metadata.yml` must be ",
+      "a list of one or more ranks, such as `[species, subspecies]`.",
+      call. = FALSE
+    )
+  }
+
+  unique(ranks)
+}
+
 #' Working columns of the traits table
 #'
 #' Columns the build adds to the traits table while processing it, and later

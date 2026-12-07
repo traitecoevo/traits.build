@@ -235,7 +235,10 @@ util_kable_styling_html <- function(...) {
 #' New taxa added by a dataset
 #'
 #' Function to indicate how many new taxa by trait combinations are added with a dataset.
-#' Only accepted species and infraspecific taxa are counted.
+#' Only accepted taxa at the rank of species or below are counted: by default
+#' species, subspecies, variety and form, unless the database sets
+#' `species_or_below_ranks` in the `metadata` block of its `config/metadata.yml`
+#' (see [util_species_or_below_ranks()]).
 #'
 #' Which names are accepted is read from `resources$APC` when `resources` is
 #' given, and otherwise from the database's own `taxa` table. The taxa table is
@@ -258,8 +261,8 @@ util_kable_styling_html <- function(...) {
 #' @export
 dataset_new_taxa_trait_combinations <- function(database, dataset, resources = NULL) {
 
-  # extract accepted species and infraspecific taxa
-  ranks <- c("species", "subspecies", "variety", "form")
+  # extract accepted taxa at the rank of species or below
+  ranks <- util_species_or_below_ranks(database$metadata)
 
   if (is.null(resources)) {
     accepted_species <- database$taxa %>%
