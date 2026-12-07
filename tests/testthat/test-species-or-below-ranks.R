@@ -102,6 +102,26 @@ test_that("the setting is recorded in the database and decides which taxa are co
 })
 
 
+test_that("the setting also decides which taxa are counted from taxonomic resources", {
+  # `resources$APC` names its taxa in `canonical_name`. Here it holds the
+  # example's own taxa, so the counts are those read from `database$taxa`
+  resources_for <- function(database) {
+    list(APC = database$taxa %>% dplyr::rename(dplyr::all_of(c(canonical_name = "taxon_name"))))
+  }
+  from_resources <- function(database) {
+    dataset_new_taxa_trait_combinations(database, "Test_2023_3", resources = resources_for(database)) %>%
+      dplyr::select(dplyr::all_of(c("trait_name", "new_taxa"))) %>%
+      dplyr::arrange(.data$trait_name)
+  }
+
+  default <- build_example()
+  expect_equal(from_resources(default), counted(default))
+
+  set <- build_example(with_ranks(c("subspecies", "variety")))
+  expect_equal(from_resources(set), combinations_at(set, c("subspecies", "variety")))
+})
+
+
 test_that("the setting changes nothing else in the built database", {
   default <- build_example()
   set <- build_example(with_ranks(c("species", "subspecies")))

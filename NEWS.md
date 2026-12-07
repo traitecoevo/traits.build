@@ -12,7 +12,7 @@
 
 ## Internal
 
-- `dataset_update_taxonomy()` no longer works out a shortened name for each taxon from a list of botanical ranks (#225). The name had been dropped without being used since #111, when the taxon list began to be joined on the full `taxon_name`, so the list decided nothing and no build changes. The internal `util_name_to_match_to()` is removed with it.
+- `dataset_update_taxonomy()` no longer works out a shortened name for each taxon from a list of botanical ranks (#225). The name had been dropped without being used since #111, when the taxon list began to be joined on the full `taxon_name`, so the list decided nothing and no build changes. The internal `util_name_to_match_to()` is removed with it. Two inputs no database uses now behave differently: a taxon list without a `taxon_rank` column builds, where it stopped with "replacement has length zero", and a taxon list column called `name_to_match_to` is kept in `taxa` like any other, where it was dropped.
 
 # traits.build 3.0.0
 

@@ -695,6 +695,12 @@ for most new users these *are* the product. Both need work, and both are affecte
 - Its `tutorial_dataset_1..7.qmd` mirror `tests/testthat/examples/Test_2023_1..7` but are maintained
   independently — worth deciding whether one should generate the other.
 
+**Status, 2026-12-08.** Stage 3b was dropped (`remake` stays), so the template stays on `remake`.
+
+- **Template: its committed `remake.yml` had stopped building.** It predated 3.0.0 (`build_combine(..., NULL)`, `build_update_taxonomy()`, the old `dataset_configure()` and `dataset_process()` arguments), so the README's `remake::make("all")` failed before building anything. traitecoevo/traits.build-template#15 regenerates it and adds a `build` workflow: on pushes and pull requests to `master`, and weekly, it installs traits.build from its default branch and builds by the README route (`remake`) and the book's route (`build_setup_pipeline()` then `source("build.R")`), checks the two agree, and runs `dataset_test()` through `testthat::FailReporter`, because `dataset_test()` alone does not fail a job. The workflow expects `remake.yml` to build exactly the datasets that have a `metadata.yml`. It does not run from traits.build's own CI, so a change here that breaks the template is noticed by the template's weekly run, not on the pull request that causes it; building the template from this repository's CI is the remaining step if that matters.
+- **Book: function names are corrected and checked.** traitecoevo/traits.build-book#59 fixes the calls to functions that do not exist and adds `scripts/check_function_references.R` to the `render` workflow. It checks every `name(` in chunks and inline code, not only `traits.build::` calls as proposed above, because most of the broken references were unqualified. It checks names, not arguments. Renaming or removing an exported function here now fails the book's next render until the book is updated.
+- Not done: checking the template's `config/` against the schema beyond what `dataset_test()` and a build cover, and deciding whether the book's tutorials or the `Test_2023_*` examples should generate the other.
+
 Sequencing note: do this **last**, but plan it as part of the same release rather than as a
 follow-up, because the template breaking is a user-visible regression even when the package itself
 is fine.
