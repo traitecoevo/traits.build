@@ -659,21 +659,23 @@ process_create_observation_id <- function(data, metadata) {
   # (as identified by their segment numbers)
   # The function `process_generate_id` ensures that values with the same
   # `parsing_id`/`individual_id` are given the same value
-  data <-
-    data %>%
-    dplyr::group_by(.data$taxon_name, .data$population_id) %>%
-    dplyr::mutate(
-      ind_id_segment = ifelse(
-        !is.na(.data$individual_id) & .data$entity_type == "individual",
-        process_generate_id(.data$individual_id, ""),
-        NA),
-      ind_id_segment = ifelse(
-        is.na(.data$ind_id_segment) & is.na(.data$entity_type),
-        process_generate_id(.data$individual_id, "entity_unk"),
-        .data$ind_id_segment)
-    ) %>%
-    dplyr::ungroup() %>%
-    dplyr::mutate(individual_id = .data$ind_id_segment, check_for_ind = NA)
+  # Numbered within each taxon and population in one pass over the table: a
+  # grouped `mutate()` ran `process_generate_id()` once per group, and a
+  # dataset with a location per record has about as many groups as rows
+  ind_id <- process_generate_id_by_group(
+    data[["individual_id"]], data[c("taxon_name", "population_id")]
+  )
+  ind_id_segment <- ifelse(
+    !is.na(data[["individual_id"]]) & data[["entity_type"]] == "individual",
+    ind_id,
+    NA)
+  ind_id_segment <- ifelse(
+    is.na(ind_id_segment) & is.na(data[["entity_type"]]),
+    ifelse(is.na(ind_id), NA_character_, paste0("entity_unk", ind_id)),
+    ind_id_segment)
+
+  data[["individual_id"]] <- ind_id_segment
+  data[["check_for_ind"]] <- NA
 
   ## Create `observation_id` for a single set of trait measurements made on an entity
   #  (where an entity can be an individual, population, or taxon)
@@ -770,6 +772,43 @@ process_generate_id <- function(x, prefix, sort = FALSE) {
   id <- make_id_segment(length(d), prefix)
 
   id[match(x, d)]
+}
+
+#' Generate ids within groups
+#'
+#' Gives the same result as calling `process_generate_id(x, prefix)` on each
+#' group's values of `x` separately: within a group, the distinct non-`NA`
+#' values are numbered in order of first appearance and padded to the width
+#' `process_generate_id()` gives that group's count. Done for all groups at
+#' once, so the cost follows the number of rows, not the number of groups.
+#'
+#' @param x Vector of values to number
+#' @param groups Data frame of grouping columns, one row per element of `x`
+#' @param prefix Text to put before each id
+#' @return Character vector of ids, `NA` where `x` is `NA`
+#' @noRd
+process_generate_id_by_group <- function(x, groups, prefix = "") {
+
+  out <- rep(NA_character_, length(x))
+  ok <- !is.na(x)
+  if (!any(ok)) return(out)
+
+  group <- vctrs::vec_group_id(groups)[ok]
+  # Each distinct (group, value) pair, numbered in order of first appearance
+  pair <- vctrs::vec_group_id(vctrs::data_frame(group = group, x = x[ok]))
+  pair_group <- group[!duplicated(pair)]
+
+  # A pair's position among its group's pairs, keeping their order
+  o <- order(pair_group, method = "radix")
+  rank <- integer(length(pair_group))
+  rank[o] <- sequence(rle(pair_group[o])$lengths)
+
+  # Padding as `process_generate_id()` sets it, from the group's count
+  n <- tabulate(pair_group)
+  width <- as.integer(pmax(2, ceiling(log10(n[group]))))
+
+  out[ok] <- sprintf("%s%0*d", prefix, width, rank[pair])
+  out
 }
 
 #' Function to generate sequence of integer ids for methods
