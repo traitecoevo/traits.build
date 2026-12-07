@@ -44,12 +44,17 @@ targets:
 {{/has_files}}
   {{dataset_id}}_raw:
     command: >
-      dataset_process("{{path}}/{{dataset_id}}/data.csv",
+      dataset_process("{{path}}/{{dataset_id}}/{{data_file}}",
                   {{dataset_id}}_config,
                   schema,
                   resource_metadata,
                   unit_conversions
                  )
+    # `dataset_process()` sources R/custom_R_code.R before running a dataset's
+    # code, so editing a function there rebuilds every dataset.
+    # `build_setup_pipeline()` creates the file if it is missing.
+    depends:
+      - R/custom_R_code.R
   {{dataset_id}}:
     command: >
       dataset_update_taxonomy({{dataset_id}}_raw,

@@ -74,10 +74,24 @@ list(
   tar_target(file_taxon_list, "config/taxon_list.csv", format = "file"),
   tar_target(taxon_list, read_csv_char(file_taxon_list)),
 
+  # Shared functions for `custom_R_code`: `dataset_process()` sources
+  # R/custom_R_code.R before running a dataset's code, so every dataset's
+  # `_raw` target depends on it, and editing a function there rebuilds them.
+  # All datasets rather than only those whose code calls the function, because
+  # a list worked out when this file was written would go stale as datasets'
+  # code changes. As for R/post_build.R, the target names no file when there is
+  # none, and is re-checked on every run.
+  tar_target(
+    file_custom_R_code_functions,
+    if (file.exists("R/custom_R_code.R")) "R/custom_R_code.R" else character(0),
+    format = "file",
+    cue = tar_cue(mode = "always")
+  ),
+
   # Build each source
 {{#dataset_ids}}
   tar_target(file_{{dataset_id}}_metadata, "{{path}}/{{dataset_id}}/metadata.yml", format = "file"),
-  tar_target(file_{{dataset_id}}_data, "{{path}}/{{dataset_id}}/data.csv", format = "file"),
+  tar_target(file_{{dataset_id}}_data, "{{path}}/{{dataset_id}}/{{data_file}}", format = "file"),
 {{#has_files}}
 {{#files}}
   tar_target(file_{{dataset_id}}_{{name}}, "{{path}}/{{dataset_id}}/{{file}}", format = "file"),
@@ -97,7 +111,10 @@ list(
 {{^has_files}}
   tar_target({{dataset_id}}_config, dataset_configure(file_{{dataset_id}}_metadata, definitions)),
 {{/has_files}}
-  tar_target({{dataset_id}}_raw, dataset_process(file_{{dataset_id}}_data, {{dataset_id}}_config, schema, resource_metadata, unit_conversions)),
+  tar_target({{dataset_id}}_raw, {
+    file_custom_R_code_functions
+    dataset_process(file_{{dataset_id}}_data, {{dataset_id}}_config, schema, resource_metadata, unit_conversions)
+  }),
   tar_target({{dataset_id}}, dataset_update_taxonomy({{dataset_id}}_raw, taxon_list)),
 
 {{/dataset_ids}}

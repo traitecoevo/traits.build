@@ -90,7 +90,7 @@ dataset_find_pivot_duplicates <- function(
     traits <-
       dataset_configure(file.path(path_data, dataset_id, "metadata.yml"), definitions) %>%
       dataset_process(
-        file.path(path_data, dataset_id, "data.csv"), ., schema, resource_metadata, unit_conversions
+        dataset_data_file(file.path(path_data, dataset_id)), ., schema, resource_metadata, unit_conversions
       ) %>%
       dataset_update_taxonomy(taxon_list) %>%
       purrr::pluck("traits")

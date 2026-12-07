@@ -14,7 +14,8 @@ dataset_process(
 )
 }
 \arguments{
-\item{filename_data_raw}{Raw \code{data.csv} file for any given study}
+\item{filename_data_raw}{The dataset's data: its \code{data.csv}, its \code{data.parquet}, or its folder
+\verb{data.parquet/} of Parquet files, as \code{\link[=dataset_data_file]{dataset_data_file()}} finds them}
 
 \item{config_for_dataset}{Config settings generated from \code{dataset_configure()}}
 

@@ -7,7 +7,8 @@
 process_custom_code(txt)
 }
 \arguments{
-\item{txt}{Character text within custom_R_code of a \code{metadata.yml} file}
+\item{txt}{Character text within custom_R_code of a \code{metadata.yml} file, or
+the code of the file it names, as \code{\link[=read_metadata]{read_metadata()}} returns it}
 }
 \value{
 character text containing custom_R_code if custom_R_code is not empty,
@@ -17,4 +18,11 @@ otherwise no changes are made
 Applies custom data manipulations if the metadata field \code{custom_R_code} is not empty
 Otherwise no manipulations will be done by applying the \code{identity} function.
 The code \code{custom_R_code} assumes a single input.
+}
+\details{
+Code written inline in \code{metadata.yml} has its white space squashed to single
+spaces before it is parsed, so it cannot hold comments. Code read from a file
+named by \code{custom_R_code} (see \code{\link[=read_metadata]{read_metadata()}}) is parsed as written,
+comments and line breaks included; the value of its last expression is the
+data.
 }

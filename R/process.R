@@ -51,7 +51,8 @@ dataset_configure <- function(
 #' from `dataset_configure()`. `dataset_configure` and `dataset_process` are applied to every
 #' study in the `remake.yml` file.
 #'
-#' @param filename_data_raw Raw `data.csv` file for any given study
+#' @param filename_data_raw The dataset's data: its `data.csv`, its `data.parquet`, or its folder
+#'   `data.parquet/` of Parquet files, as [dataset_data_file()] finds them
 #' @param config_for_dataset Config settings generated from `dataset_configure()`
 #' @param schema Schema for traits.build
 #' @param resource_metadata Metadata about the traits compilation read in from the config folder.
@@ -116,7 +117,7 @@ dataset_process <- function(filename_data_raw,
 
   # Load and clean trait data
   traits <-
-    readr::read_csv(filename_data_raw, col_types = cols(), guess_max = 100000, progress = FALSE) %>%
+    util_read_data(filename_data_raw) %>%
     process_custom_code(metadata[["dataset"]][["custom_R_code"]])() %>%
     process_format_collection_date(metadata)
 
@@ -401,7 +402,8 @@ dataset_process <- function(filename_data_raw,
 #' `dataset_configure`, `dataset_process`, `dataset_update_taxonomy`
 #'
 #' @param filename_metadata Metadata yaml file for a given study
-#' @param filename_data_raw Raw `data.csv` file for any given study
+#' @param filename_data_raw The dataset's data: its `data.csv`, its `data.parquet`, or its folder
+#'   `data.parquet/` of Parquet files, as [dataset_data_file()] finds them
 #' @param definitions Definitions read in from the `traits.yml`
 #' @param unit_conversion_functions `unit_conversion.csv` file read in from the config folder
 #' @param schema Schema for traits.build
@@ -449,7 +451,14 @@ dataset_build <- function(
 #' Otherwise no manipulations will be done by applying the `identity` function.
 #' The code `custom_R_code` assumes a single input.
 #'
-#' @param txt Character text within custom_R_code of a `metadata.yml` file
+#' Code written inline in `metadata.yml` has its white space squashed to single
+#' spaces before it is parsed, so it cannot hold comments. Code read from a file
+#' named by `custom_R_code` (see [read_metadata()]) is parsed as written,
+#' comments and line breaks included; the value of its last expression is the
+#' data.
+#'
+#' @param txt Character text within custom_R_code of a `metadata.yml` file, or
+#'   the code of the file it names, as [read_metadata()] returns it
 #'
 #' @return character text containing custom_R_code if custom_R_code is not empty,
 #' otherwise no changes are made
@@ -457,11 +466,31 @@ process_custom_code <- function(txt) {
 
   if (!is.null(txt) && !is.na(txt) && nchar(txt) > 0) {
 
-    txt2 <-
+    from_file <- !is.null(attr(txt, "custom_R_code_file"))
+
+    # A file name not yet replaced by the file's code would otherwise fail in
+    # `eval()` with "object not found", naming neither the file nor the cause
+    if (!from_file && util_custom_code_is_file(txt)) {
+      stop(
+        sprintf(
+          paste0(
+            "`custom_R_code` names the file %s, which has not been read. ",
+            "Read `metadata.yml` with `read_metadata()`, which reads the file in its place."
+          ),
+          util_custom_code_trim(txt)
+        ),
+        call. = FALSE
+      )
+    }
+
+    txt2 <- if (from_file) {
+      as.character(txt)
+    } else {
       # Trim white space, quotes, new line from front and back
       txt %>% stringi::stri_trim_both("[^'\"\\ \\n]", negate = FALSE) %>%
       # Squish internal white space, also removes new line characters
       stringr::str_replace_all("\\s+", " ")
+    }
     # test: txt <-" '' \n Total of 23.5 bitcoins. "
 
     function(data) {
