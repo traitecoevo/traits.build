@@ -145,6 +145,8 @@ test_that("the files of a `data.parquet/` folder are read in the order of their 
   expect_equal(data$x, 1:4)
   expect_equal(data$y, c("a", "b", NA, NA))
   expect_equal(data$z, c(NA, NA, "c", "d"))
+  # A folder named with a trailing separator is still Parquet
+  expect_equal(util_read_data(paste0(folder, "/")), data)
 
   unlink(file.path(folder, c("a.parquet", "b.parquet")))
   expect_error(util_read_data(folder), "holds no .parquet files", fixed = TRUE)

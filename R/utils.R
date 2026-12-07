@@ -675,10 +675,10 @@ dataset_data_file <- function(path, must_exist = TRUE) {
 #'
 #' @param path A file or folder name
 #'
-#' @return `TRUE` for a name ending `.parquet`
+#' @return `TRUE` for a name ending `.parquet`, or `.parquet/` for a folder
 #' @noRd
 util_is_parquet <- function(path) {
-  grepl("\\.parquet$", path, ignore.case = TRUE)
+  grepl("\\.parquet[/\\\\]*$", path, ignore.case = TRUE)
 }
 
 
@@ -1567,7 +1567,8 @@ util_read_custom_code_file <- function(file, path) {
 #' in `source:` -- `source` or `secondary` -- may name a `.yml` or `.bib` file,
 #' which is read in its place (see [util_flatten_sources()]), and
 #' `custom_R_code` may name an R file -- `custom_R_code: custom_R_code.R` --
-#' whose code is read in its place, as written.
+#' whose code is read in its place, as written. The name must have no spaces,
+#' so that it cannot be mistaken for inline code.
 #'
 #' @param path Location of the metadata file
 #' @importFrom rlang .data

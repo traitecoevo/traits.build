@@ -16,5 +16,6 @@ is read in its place and returned as a tibble. Likewise either reference list
 in \verb{source:} -- \code{source} or \code{secondary} -- may name a \code{.yml} or \code{.bib} file,
 which is read in its place (see \code{\link[=util_flatten_sources]{util_flatten_sources()}}), and
 \code{custom_R_code} may name an R file -- \code{custom_R_code: custom_R_code.R} --
-whose code is read in its place, as written.
+whose code is read in its place, as written. The name must have no spaces,
+so that it cannot be mistaken for inline code.
 }
