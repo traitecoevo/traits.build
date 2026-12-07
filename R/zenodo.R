@@ -823,13 +823,28 @@ zenodo_funding <- function(api, id, draft = FALSE) {
   zenodo_or(record$metadata$funding, list())
 }
 
-# What each entry is matched by: its award number, as the grants are compared
-# by zenodo_compare(); a funder without an award, by the funder
+# What each entry is listed and ordered by: its award number, as the grants
+# are compared by zenodo_compare(); a funder without an award, by the funder
 zenodo_funding_key <- function(funding) {
   vapply(funding, \(f) {
     number <- zenodo_or(f$award[["number"]], sub("^.*::", "", zenodo_or(f$award[["id"]], NA_character_)))
     if (!is.na(number)) return(as.character(number))
     paste("funder", zenodo_or(f$funder[["id"]], zenodo_or(f$funder[["name"]], "?")))
+  }, character(1))
+}
+
+# An entry the deposition API cannot write: an award without an id (`[[`, as
+# `$id` would also match a custom award's `identifiers`), or no award at all
+zenodo_is_custom <- function(funding) {
+  vapply(funding, \(f) is.null(f$award[["id"]]), logical(1))
+}
+
+# What tells one custom entry from another: its funder and its award number.
+# The number alone would not do, as two funders can use the same one.
+zenodo_funding_id <- function(funding) {
+  vapply(funding, \(f) {
+    paste(zenodo_or(f$funder[["id"]], zenodo_or(f$funder[["name"]], "?")),
+          zenodo_or(f$award[["number"]], ""), sep = "::")
   }, character(1))
 }
 
@@ -840,24 +855,33 @@ zenodo_funding_key <- function(funding) {
 # `order`, the keys in the order the funding should be listed.
 #
 # A custom award on the previous version but not in the draft is one a run
-# removed and then failed to put back, so it is put back now.
+# removed and then failed to put back, so it is put back now. (The deposition
+# API never removes a vocabulary award it is sent, so those are the draft's.)
 zenodo_plan_funding <- function(draft, previous = list(), grants = NULL) {
-  # `[[`, as `$id` would also match a custom award's `identifiers`
-  is_custom <- function(x) vapply(x, \(f) is.null(f$award[["id"]]), logical(1))
-  custom <- draft[is_custom(draft)]
-  removed <- previous[is_custom(previous)]
-  custom <- c(custom, removed[!zenodo_funding_key(removed) %in% zenodo_funding_key(custom)])
+  custom <- draft[zenodo_is_custom(draft)]
+  removed <- previous[zenodo_is_custom(previous)]
+  custom <- c(custom, removed[!zenodo_funding_id(removed) %in% zenodo_funding_id(custom)])
 
   if (length(grants) == 0) {
-    grants <- lapply(draft[!is_custom(draft)], \(f) list(id = f$award[["id"]]))
+    grants <- lapply(draft[!zenodo_is_custom(draft)], \(f) list(id = f$award[["id"]]))
     order <- c(zenodo_funding_key(previous), zenodo_funding_key(draft))
   } else {
-    # The new grants replace the awards, and one that names a custom award is
-    # that award. A funder without an award is not a grant, so it is kept.
-    code <- vapply(grants, \(g) sub("^.*::", "", zenodo_or(g[["id"]], NA_character_)), character(1))
-    has_award <- vapply(custom, \(f) !is.null(f$award), logical(1))
-    custom <- custom[!has_award | zenodo_funding_key(custom) %in% code]
-    grants <- grants[!code %in% zenodo_funding_key(custom)]
+    # The new grants replace the awards. A grant names a custom award if it has
+    # that award's number and not a funder known to be another one (both ROR
+    # ids, or both DOIs, and different): a ROR id does not tell whether it is
+    # the funder of a DOI, and a funder typed into the web form has no id.
+    ids <- vapply(grants, \(g) zenodo_or(g[["id"]], NA_character_), character(1))
+    code <- sub("^.*::", "", ids)
+    funder <- sub("::.*$", "", ids)
+    named_by <- lapply(custom, \(f) {
+      theirs <- zenodo_or(f$funder[["id"]], NA_character_)
+      another <- !is.na(theirs) & startsWith(funder, "10.") == startsWith(theirs, "10.") & funder != theirs
+      code %in% zenodo_or(f$award[["number"]], NA_character_) & !another
+    })
+    # A funder without an award is not a grant, so it is kept
+    keep <- vapply(seq_along(custom), \(i) is.null(custom[[i]]$award) || any(named_by[[i]]), logical(1))
+    custom <- custom[keep]
+    grants <- grants[!Reduce(`|`, named_by[keep], rep(FALSE, length(grants)))]
     order <- code
   }
   list(grants = grants, custom = custom, order = unique(order))
@@ -869,7 +893,8 @@ zenodo_restore_funding <- function(api, id, funding) {
   path <- paste0("records/", id, "/draft")
   record <- api(path) %>% zenodo_rdm() %>% zenodo_perform()
   now <- zenodo_or(record$metadata$funding, list())
-  all <- c(funding$custom[!zenodo_funding_key(funding$custom) %in% zenodo_funding_key(now)], now)
+  there <- zenodo_funding_id(now[zenodo_is_custom(now)])
+  all <- c(funding$custom[!zenodo_funding_id(funding$custom) %in% there], now)
   record$metadata$funding <- unname(all[order(match(zenodo_funding_key(all), funding$order))])
   # Zenodo describes a licence of its vocabulary in full (title, icon), and
   # accepts only its id back
@@ -887,7 +912,9 @@ zenodo_restore_funding <- function(api, id, funding) {
   # uploaded, are expected of a draft.
   wanted <- zenodo_funding_key(funding$custom)
   errors <- Filter(\(e) startsWith(zenodo_or(e$field, ""), "metadata"), zenodo_or(saved$errors, list()))
-  missing <- setdiff(wanted, zenodo_funding_key(zenodo_or(saved$metadata$funding, list())))
+  saved_funding <- zenodo_or(saved$metadata$funding, list())
+  missing <- setdiff(zenodo_funding_id(funding$custom),
+                     zenodo_funding_id(saved_funding[zenodo_is_custom(saved_funding)]))
   if (length(errors) > 0 || length(missing) > 0) {
     details <- vapply(errors, \(e) paste0(e$field, ": ", paste(unlist(e$messages), collapse = " ")), character(1))
     stop("Draft ", id, " has its new metadata, but Zenodo did not take back the funding that is not in ",

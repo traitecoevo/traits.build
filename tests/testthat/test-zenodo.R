@@ -244,7 +244,7 @@ zenodo_fake <- function(previous, draft_files = list(), submitted = FALSE, conce
   env <- new.env()
   env$requests <- list()
   env$funding <- funding
-  vocabulary <- c("05mmh0f86::FT160100113", "05mmh0f86::DE170100208")
+  vocabulary <- c("05mmh0f86::FT160100113", "05mmh0f86::DE170100208", "05mmh0f86::TD044")
   licence <- list(id = "cc-by-4.0", title = list(en = "Creative Commons Attribution 4.0 International"),
                   icon = "cc-by-icon")
   env$handler <- function(req) {
@@ -686,6 +686,15 @@ test_that("zenodo_plan_funding() sends each award through the API that can write
   with_funder <- plan(c(funding, list(funder_only)), list(), list(list(id = "05mmh0f86::DE170100208")))
   expect_equal(with_funder$custom, list(funder_only))
 
+  # A grant with a custom award's number, but of another funder, is not that
+  # award; a funder given as a DOI cannot be told from one given as a ROR id
+  other <- plan(funding, funding, list(list(id = "05mmh0f86::TD044")))
+  expect_equal(other$grants, list(list(id = "05mmh0f86::TD044")))
+  expect_length(other$custom, 0)
+  doi <- plan(funding, funding, list(list(id = "10.13039/501100000923::TD044")))
+  expect_equal(doi$grants, list())
+  expect_equal(zenodo_award_label(doi$custom), "custom TD044")
+
   # Nothing to keep, nothing to do
   none <- plan(list(), list())
   expect_equal(none$grants, list())
@@ -754,4 +763,33 @@ test_that("zenodo_deposit() stops if Zenodo does not take the custom awards back
     suppressMessages(zenodo_deposit(zenodo_test_unchanged(), record = 3568417, token = "x", allow_removals = TRUE)),
     "DP720A, TD044.*metadata.funding.0.award.title: Missing data.*draft = 99"
   )
+})
+
+test_that("two funders' awards with the same number are both kept", {
+  # A custom award and a vocabulary award share the number TD044
+  funding <- c(zenodo_test_funding(), list(zenodo_test_award("05mmh0f86", "TD044")))
+  fake <- zenodo_fake(zenodo_test_previous(), funding = funding)
+  httr2::local_mocked_responses(fake$handler)
+  suppressMessages(zenodo_deposit(zenodo_test_unchanged(), record = 3568417, token = "x", allow_removals = TRUE))
+  expect_setequal(zenodo_award_label(fake$funding),
+                  c("custom DP720A", "05mmh0f86::FT160100113", "custom TD044", "05mmh0f86::TD044"))
+
+  # and so are two custom awards with the same number
+  twins <- list(zenodo_test_award("038sjwq14", "X1", custom = TRUE), zenodo_test_award("05mmh0f86", "X1", custom = TRUE))
+  fake <- zenodo_fake(zenodo_test_previous(), funding = twins[1], previous_funding = twins)
+  httr2::local_mocked_responses(fake$handler)
+  suppressMessages(
+    zenodo_deposit(zenodo_test_unchanged(), record = 3568417, draft = 99, token = "x", allow_removals = TRUE)
+  )
+  expect_equal(vapply(fake$funding, \(f) f$funder$id, character(1)), c("038sjwq14", "05mmh0f86"))
+})
+
+test_that("a draft read from Zenodo is written back as it was", {
+  # zenodo_restore_funding() reads the whole draft and writes it back: empty
+  # objects and arrays, nulls and numbers must survive
+  json <- '{"pids":{},"files":{"enabled":true,"entries":[]},"metadata":{"title":"x","dates":[],"version":null,"size":12345678901,"languages":[{"id":"eng"}]}}'
+  resp <- httr2::response(headers = list(`Content-Type` = "application/vnd.inveniordm.v1+json"), body = charToRaw(json))
+  req <- httr2::req_body_json(httr2::request("https://zenodo.org"), httr2::resp_body_json(resp),
+                              auto_unbox = TRUE, null = "null")
+  expect_equal(as.character(do.call(jsonlite::toJSON, c(list(req$body$data), req$body$params))), json)
 })
