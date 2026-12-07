@@ -100,7 +100,19 @@ util_df_convert_character <- function(df) {
 #' util_extract_list_element(1, definitions$traits$elements, "units")
 #' }
 util_extract_list_element <- function(i, my_list, var) {
-  i %>% lapply(function(x) my_list[[x]][[var]]) %>% lapply(util_replace_null) %>% unlist()
+  extract <- function(i) i %>% lapply(function(x) my_list[[x]][[var]]) %>% lapply(util_replace_null)
+
+  # Looked up once per distinct element: a traits table has millions of rows
+  # but only a few traits. Where an element is not a single plain value,
+  # `unlist()` would not give one value per element, so every row is looked up
+  distinct <- unique(i)
+  values <- extract(distinct)
+  single <- vapply(values, function(v) is.atomic(v) && !is.factor(v) && length(v) == 1, logical(1))
+  if (!all(single)) {
+    return(extract(i) %>% unlist())
+  }
+
+  unlist(values)[match(i, distinct)]
 }
 
 
