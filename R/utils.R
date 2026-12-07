@@ -1911,7 +1911,7 @@ database_create_combined_table <- function(database, ...) {
 util_collection_date_is_valid <- function(x) {
   x <- as.character(x)
   values <- unique(x[!is.na(x)])
-  valid <- vapply(values, util_collection_date_is_valid_one, logical(1), USE.NAMES = FALSE)
+  valid <- util_collection_date_values_valid(values)
   valid[match(x, values)]
 }
 
@@ -1931,50 +1931,62 @@ util_drop_unknown_collection_date_start <- function(x) {
   sub("^(unknown|\\.na)/([0-9]{4}(-[0-9]{2}){0,2})$", "\\2", x)
 }
 
+#' Check distinct `collection_date` values, all at once
+#'
+#' The rules of [util_collection_date_is_valid()], applied to the whole vector
+#' in one pass rather than value by value: a herbarium dataset has tens of
+#' thousands of distinct dates, and parsing each separately took seconds.
+#'
+#' @param values Character vector, without `NA`
+#' @return Logical vector the length of `values`
 #' @noRd
-util_collection_date_is_valid_one <- function(value) {
+util_collection_date_values_valid <- function(values) {
+  if (length(values) == 0) return(logical(0))
+
   # `strsplit()` drops an empty trailing piece, so `2020/` would pass as a
   # single date if the separators were not counted separately
-  n_separators <- nchar(gsub("[^/]", "", value))
-  parts <- strsplit(value, "/", fixed = TRUE)[[1]]
-  if (n_separators > 1 || length(parts) != n_separators + 1) {
-    return(FALSE)
-  }
+  n_separators <- nchar(gsub("[^/]", "", values))
+  n_parts <- lengths(strsplit(values, "/", fixed = TRUE))
+  shape_ok <- n_separators <= 1 & n_parts == n_separators + 1
 
-  bounds <- lapply(parts, util_collection_date_bounds)
-  if (any(vapply(bounds, is.null, logical(1)))) {
-    return(FALSE)
-  }
+  is_range <- n_separators == 1
+  start <- util_collection_date_bounds(ifelse(is_range, sub("/.*$", "", values), values))
+  end <- util_collection_date_bounds(ifelse(is_range, sub("^.*/", "", values), values))
 
-  length(bounds) == 1 || bounds[[1]][1] <= bounds[[2]][2]
+  shape_ok & start$ok & (!is_range | (end$ok & start$first <= end$last)) %in% TRUE
 }
 
-#' First and last day covered by one `yyyy`, `yyyy-mm` or `yyyy-mm-dd` date
+#' First and last day covered by each `yyyy`, `yyyy-mm` or `yyyy-mm-dd` date
 #'
-#' @return Date vector of length two, or `NULL` when `value` is not one of those
-#' forms, is not a real date, or falls outside 1700 to today
+#' @param values Character vector
+#' @return List of `ok`, `FALSE` where a value is not one of those forms, is not
+#'   a real date, or falls outside 1700 to today, and Date vectors `first` and
+#'   `last`, `NA` where `ok` is `FALSE`
 #' @noRd
-util_collection_date_bounds <- function(value) {
-  if (!grepl("^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?$", value)) {
-    return(NULL)
-  }
+util_collection_date_bounds <- function(values) {
+  precision <- nchar(values)
+  form_ok <- grepl("^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?$", values)
 
-  precision <- nchar(value)
   first <- as.Date(
-    switch(as.character(precision), "4" = paste0(value, "-01-01"), "7" = paste0(value, "-01"), value),
+    ifelse(precision == 4, paste0(values, "-01-01"), ifelse(precision == 7, paste0(values, "-01"), values)),
     format = "%Y-%m-%d"
   )
-  if (is.na(first) || first < as.Date("1700-01-01") || first > Sys.Date()) {
-    return(NULL)
-  }
+  ok <- form_ok & !is.na(first) & first >= as.Date("1700-01-01") & first <= Sys.Date()
+  ok <- ok %in% TRUE
+  first[!ok] <- NA
 
-  last <- switch(
-    as.character(precision),
-    "4" = as.Date(paste0(value, "-12-31")),
-    "7" = seq(first, by = "month", length.out = 2)[2] - 1,
-    first
-  )
-  c(first, last)
+  # The day before the first of the next year or month
+  year <- as.integer(format(first, "%Y"))
+  month <- as.integer(format(first, "%m"))
+  next_start <- as.Date(ifelse(
+    precision == 4, sprintf("%04d-01-01", year + 1L),
+    sprintf("%04d-%02d-01", year + (month == 12L), month %% 12L + 1L)
+  ), format = "%Y-%m-%d")
+  last <- ifelse(precision == 10, first, next_start - 1)
+  last <- as.Date(last, origin = "1970-01-01")
+  last[!ok] <- NA
+
+  list(ok = ok, first = first, last = last)
 }
 
 #' Convert `collection_date` values from a declared format to the standard one
