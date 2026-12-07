@@ -24,6 +24,25 @@ test_that("building from data already through custom_R_code gives the same datas
   }
 })
 
+test_that("a build given the test's data does not run custom_R_code again", {
+  path <- file.path("examples", "Test_2023_1")
+  config <- dataset_configure(file.path(path, "metadata.yml"), definitions)
+  data <- util_read_data(file.path(path, "data.csv")) %>%
+    process_custom_code(config$metadata[["dataset"]][["custom_R_code"]])()
+  # Code that fails if it runs: reused data must not pass through it
+  config$metadata$dataset$custom_R_code <- "stop(\"custom_R_code ran again\")"
+  reused <- util_custom_code_output_to_reuse(data, config$metadata$dataset$custom_R_code, config)
+  expect_identical(reused, data)
+  expect_no_error(
+    dataset_process_worker(file.path(path, "data.csv"), config, schema, resource_metadata, unit_conversions,
+                           data = reused)
+  )
+  expect_error(
+    dataset_process(file.path(path, "data.csv"), config, schema, resource_metadata, unit_conversions),
+    "custom_R_code ran again"
+  )
+})
+
 test_that("the date format is checked before data passed in are used", {
   path <- file.path("examples", "Test_2023_1")
   config <- dataset_configure(file.path(path, "metadata.yml"), definitions)

@@ -7,7 +7,7 @@
 
 ## Improvements
 
-- **`dataset_process()` and `dataset_test()` are faster on large datasets, with identical output.** Numbering individuals within each taxon and population took one call per group, and a dataset with a location per record has nearly as many groups as rows; it is now one pass over the table. `dataset_test()` no longer reads the data and runs `custom_R_code` a second time for the build it checks, and its checks of characters, collection dates and pivot duplicates no longer work one value at a time. On 1.78 million herbarium label values, `dataset_process()` takes 43 s instead of 108 s and `dataset_test()` 60 s instead of 210 s. `vctrs` is now in `Imports`.
+- **`dataset_process()` and `dataset_test()` are faster on large datasets, with identical output.** Numbering individuals within each taxon and population took one call per group, and a dataset with a location per record has nearly as many groups as rows; it is now one pass over the table. `dataset_test()` no longer reads the data and runs `custom_R_code` a second time for the build it checks, so code whose result depends on anything but the data, such as random numbers or a count kept between runs, now runs once there rather than twice; its checks of characters, collection dates and pivot duplicates no longer work one value at a time. On 1.78 million herbarium label values, `dataset_process()` takes 43 s instead of 108 s and `dataset_test()` 60 s instead of 210 s. `vctrs` is now in `Imports`.
 
 ## Bug fixes
 

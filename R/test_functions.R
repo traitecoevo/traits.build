@@ -611,6 +611,10 @@ test_build_dataset <- function(
 #' `process_custom_code()` treats the two alike and the build can start from
 #' the test's result. Otherwise the build reads the file itself.
 #'
+#' The build then runs the code once rather than twice. The result is the same
+#' for code that depends only on the data, as a reproducible build requires;
+#' code that draws random numbers or keeps state between runs is run once.
+#'
 #' @param data The test's data after `custom_R_code`, or `NULL` if the code
 #'   failed or was not run
 #' @param custom_R_code The `custom_R_code` the test ran
