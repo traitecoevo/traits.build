@@ -57,3 +57,25 @@ test_that("`check_pivot_duplicates` reports cells holding more than one value", 
   )
   expect_equal(nrow(check_pivot_duplicates(database, "B")), 0)
 })
+
+test_that("check_pivot_wider() agrees with counting the duplicate cells", {
+  set.seed(3)
+  for (k in 1:200) {
+    n <- sample(0:30, 1)
+    pick <- function(v) sample(v, n, replace = TRUE)
+    traits <- tibble::tibble(
+      dataset_id = pick(c("A", "B")),
+      observation_id = pick(c(sprintf("%02d", 1:15), NA)),
+      value_type = pick(c("mean", "raw", NA)),
+      repeat_measurements_id = pick(c(NA, "01", "02")),
+      method_id = pick(c("01", NA)),
+      method_context_id = pick(c(NA, "01")),
+      trait_name = pick(c("leaf_area", "plant_height")),
+      value = pick(c("1", "2"))
+    )
+    expect_identical(
+      check_pivot_wider(list(traits = traits)),
+      invisible(nrow(util_pivot_duplicates(traits)) == 0)
+    )
+  }
+})

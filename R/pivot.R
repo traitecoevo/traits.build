@@ -8,7 +8,17 @@
 
 check_pivot_wider <- function(dataset) {
 
-  duplicates <- util_pivot_duplicates(dataset$traits) %>% nrow()
+  traits <- dataset$traits
+  cols <- c(pivot_id_cols, "trait_name")
+
+  # Whether any cell holds more than one value is whether any row repeats
+  # another in these columns. Asked directly, that stops at the first repeat
+  # rather than counting every cell, which took seconds on a large dataset
+  if (is.data.frame(traits) && all(cols %in% names(traits))) {
+    duplicates <- as.integer(vctrs::vec_duplicate_any(traits[cols]))
+  } else {
+    duplicates <- util_pivot_duplicates(traits) %>% nrow()
+  }
 
   if (duplicates == 0) {
     invisible(TRUE)
