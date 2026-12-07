@@ -234,11 +234,9 @@ test_expect_allowed_text <- function(object, is_data = FALSE, is_col_names = FAL
   if (length(object) > 0) {
 
     if (is_data) {
-      disallowed <-
-        object %>% lapply(check_disallowed_chars, exceptions = c("")) %>% simplify2array()
+      disallowed <- util_disallowed_chars_by_element(object, exceptions = c(""))
     } else {
-      disallowed <-
-        object %>% lapply(check_disallowed_chars) %>% simplify2array()
+      disallowed <- util_disallowed_chars_by_element(object, exceptions = util_allowed_characters())
     }
 
     check <- disallowed %>% lapply(any) %>% unlist()
@@ -276,6 +274,58 @@ test_expect_allowed_text <- function(object, is_data = FALSE, is_col_names = FAL
 
   invisible(object)
 
+}
+
+
+#' Check each element of a vector for disallowed characters
+#'
+#' Returns what `lapply(object, check_disallowed_chars, exceptions = exceptions)
+#' %>% simplify2array()` returns, wherever `test_expect_allowed_text()` reads
+#' it. Only a character held in bytes from `0x7F` up can be disallowed, so
+#' `check_disallowed_chars()` runs only on the elements holding such a byte,
+#' found in one vectorised pass; the rest are `FALSE`. A data file or
+#' `locations.csv` is checked line by line or value by value, and running the
+#' per-character check on every one of a million lines took most of
+#' `dataset_test()`'s time.
+#'
+#' When every element splits into the same number of characters, more than
+#' one, `simplify2array()` returns a matrix, and then `test_expect_allowed_text()`
+#' reports by position in that matrix. That case is passed to the original
+#' per-element code whenever anything is flagged, so the result is the same.
+#'
+#' @param object Vector to check
+#' @param exceptions Allowed non-ASCII characters, as one string
+#' @return A list, or a vector when `simplify2array()` would give one, whose
+#'   `i`th element is `TRUE` at each disallowed character of `object[[i]]`
+#' @noRd
+util_disallowed_chars_by_element <- function(object, exceptions) {
+
+  per_element <- function() {
+    object %>% lapply(check_disallowed_chars, exceptions = exceptions) %>% simplify2array()
+  }
+
+  if (!is.character(object)) return(per_element())
+
+  # `0x7F` (DEL) is ASCII but `check_disallowed_chars()` does not allow it
+  candidates <- which(
+    stringi::stri_enc_isascii(object) %in% FALSE |
+      grepl("\177", object, fixed = TRUE, useBytes = TRUE)
+  )
+
+  if (length(candidates) == 0) return(rep(FALSE, length(object)))
+
+  # Number of pieces `util_split_chars()` gives each element: characters, or
+  # bytes for text that is not valid UTF-8; `NA` is one piece
+  valid <- validUTF8(object)
+  n_chars <- ifelse(
+    is.na(object), 1L,
+    ifelse(valid, nchar(object, type = "chars", allowNA = TRUE), nchar(object, type = "bytes"))
+  )
+  if (length(unique(n_chars)) == 1 && n_chars[1] > 1) return(per_element())
+
+  disallowed <- as.list(rep(FALSE, length(object)))
+  disallowed[candidates] <- lapply(object[candidates], check_disallowed_chars, exceptions = exceptions)
+  disallowed
 }
 
 
