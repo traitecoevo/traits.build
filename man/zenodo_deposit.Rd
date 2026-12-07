@@ -70,6 +70,11 @@ grants unless \code{\link[=zenodo_metadata]{zenodo_metadata()}} produced some). 
 \code{config/metadata.yml} keeps the previous version's value; clear it in the
 draft on Zenodo.
 
+Funding that is not in Zenodo's vocabulary of awards, such as an award typed
+into the web form of an earlier version, is kept as well. Zenodo's
+deposition API lists such an award but cannot write it, so it is written
+through the InvenioRDM API of the same server, and a message names it.
+
 Files go up smallest first, and a file already in the draft with the same
 name and MD5 checksum is not uploaded again, so an interrupted upload can
 be resumed by running the same call with \code{draft} set to the draft's id.

@@ -51,10 +51,11 @@
 #' * `locations` come from `geo_location$geo_location_place`.
 #' * `grants` come from `funding_reference`, but only for entries that give a
 #'   `funder_identifier` (the funder's ROR id, such as `038sjwq14` for the
-#'   ARDC, or Crossref Funder DOI): Zenodo accepts only awards in its own
-#'   vocabulary, identified as `<funder>::<award_number>`. Without any, the
-#'   grants are left out, and [zenodo_deposit()] keeps those of the previous
-#'   version.
+#'   ARDC, or Crossref Funder DOI), as `<funder>::<award_number>`. Each must be
+#'   an award in Zenodo's vocabulary, or one already on the previous version
+#'   (an award typed into Zenodo's web form, matched by its number and kept as
+#'   it is there). Without any, the grants are left out, and
+#'   [zenodo_deposit()] keeps the previous version's funding.
 #'
 #' Keywords, subjects, communities and notes are not set here, so a new
 #' version keeps the previous version's.
@@ -243,6 +244,11 @@ zenodo_compare <- function(previous, new) {
 #' `config/metadata.yml` keeps the previous version's value; clear it in the
 #' draft on Zenodo.
 #'
+#' Funding that is not in Zenodo's vocabulary of awards, such as an award typed
+#' into the web form of an earlier version, is kept as well. Zenodo's
+#' deposition API lists such an award but cannot write it, so it is written
+#' through the InvenioRDM API of the same server, and a message names it.
+#'
 #' Files go up smallest first, and a file already in the draft with the same
 #' name and MD5 checksum is not uploaded again, so an interrupted upload can
 #' be resumed by running the same call with `draft` set to the draft's id.
@@ -365,16 +371,28 @@ zenodo_deposit <- function(metadata, record, files = NULL, draft = NULL,
     }
   }
 
+  # Funding, as InvenioRDM holds it: the draft's, and the previous version's in
+  # case an interrupted run left the draft without its custom awards
+  funding <- zenodo_plan_funding(
+    draft = zenodo_funding(api, deposition$id, draft = TRUE),
+    previous = if (is.null(latest)) list() else zenodo_funding(api, latest$id),
+    grants = metadata$grants
+  )
+
   # Metadata: the new fields replace the draft's, the rest are kept
   # (`doi` is left out so that Zenodo mints the version's own DOI, and
-  # `relations` is computed by Zenodo.)
+  # `relations` is computed by Zenodo.) Of the grants, only awards in Zenodo's
+  # vocabulary can be written here (#344).
   merged <- zenodo_or(deposition$metadata, list())
   merged <- merged[setdiff(names(merged), c("doi", "relations"))]
   for (f in names(metadata)) merged[[f]] <- metadata[[f]]
+  merged$grants <- funding$grants
   deposition <- api(paste0("deposit/depositions/", deposition$id)) %>%
     httr2::req_method("PUT") %>%
     httr2::req_body_json(list(metadata = merged), auto_unbox = TRUE, null = "null") %>%
     zenodo_perform()
+  # That removed the funding it was not sent, which is put back here
+  if (length(funding$custom) > 0) zenodo_restore_funding(api, deposition$id, funding)
 
   uploaded <- character()
   if (!is.null(files)) {
@@ -780,6 +798,106 @@ zenodo_grants <- function(x) {
     list(id = paste0(funder, "::", award))
   })
   Filter(Negate(is.null), out)
+}
+
+# ---- funding ---------------------------------------------------------------
+#
+# Zenodo's deposition API, which the rest of the deposit uses, returns every
+# award as `<funder>::<number>` but accepts only awards in Zenodo's vocabulary.
+# An award typed into the web form (a "custom" award: a number and a title,
+# with no id) cannot be written back, and stops the whole update with "Invalid
+# value" (#344). Worse, the update removes every award it is not sent. So the
+# deposition API is sent the vocabulary awards only, and the rest of the
+# funding is written afterwards through the InvenioRDM API of the same server,
+# which takes it as it is.
+
+zenodo_rdm <- function(req) {
+  httr2::req_headers(req, Accept = "application/vnd.inveniordm.v1+json")
+}
+
+# The funding of a draft or of a published record, as InvenioRDM holds it:
+# list(funder = list(id, name), award = list(id, number, title, identifiers)),
+# where only an award in the vocabulary has an `id`
+zenodo_funding <- function(api, id, draft = FALSE) {
+  record <- api(paste0("records/", id, if (draft) "/draft")) %>% zenodo_rdm() %>% zenodo_perform()
+  zenodo_or(record$metadata$funding, list())
+}
+
+# What each entry is matched by: its award number, as the grants are compared
+# by zenodo_compare(); a funder without an award, by the funder
+zenodo_funding_key <- function(funding) {
+  vapply(funding, \(f) {
+    number <- zenodo_or(f$award[["number"]], sub("^.*::", "", zenodo_or(f$award[["id"]], NA_character_)))
+    if (!is.na(number)) return(as.character(number))
+    paste("funder", zenodo_or(f$funder[["id"]], zenodo_or(f$funder[["name"]], "?")))
+  }, character(1))
+}
+
+# Which funding goes through which API. `draft` and `previous` are the funding
+# of the draft and of the latest published version, `grants` those of the new
+# metadata (none: the funding is kept as it is). Returns `grants`, for the
+# deposition API; `custom`, the entries it cannot write, to put back; and
+# `order`, the keys in the order the funding should be listed.
+#
+# A custom award on the previous version but not in the draft is one a run
+# removed and then failed to put back, so it is put back now.
+zenodo_plan_funding <- function(draft, previous = list(), grants = NULL) {
+  # `[[`, as `$id` would also match a custom award's `identifiers`
+  is_custom <- function(x) vapply(x, \(f) is.null(f$award[["id"]]), logical(1))
+  custom <- draft[is_custom(draft)]
+  removed <- previous[is_custom(previous)]
+  custom <- c(custom, removed[!zenodo_funding_key(removed) %in% zenodo_funding_key(custom)])
+
+  if (length(grants) == 0) {
+    grants <- lapply(draft[!is_custom(draft)], \(f) list(id = f$award[["id"]]))
+    order <- c(zenodo_funding_key(previous), zenodo_funding_key(draft))
+  } else {
+    # The new grants replace the awards, and one that names a custom award is
+    # that award. A funder without an award is not a grant, so it is kept.
+    code <- vapply(grants, \(g) sub("^.*::", "", zenodo_or(g[["id"]], NA_character_)), character(1))
+    has_award <- vapply(custom, \(f) !is.null(f$award), logical(1))
+    custom <- custom[!has_award | zenodo_funding_key(custom) %in% code]
+    grants <- grants[!code %in% zenodo_funding_key(custom)]
+    order <- code
+  }
+  list(grants = grants, custom = custom, order = unique(order))
+}
+
+# Add `funding$custom` to the funding of draft `id`, which the deposition API
+# has just removed it from
+zenodo_restore_funding <- function(api, id, funding) {
+  path <- paste0("records/", id, "/draft")
+  record <- api(path) %>% zenodo_rdm() %>% zenodo_perform()
+  now <- zenodo_or(record$metadata$funding, list())
+  all <- c(funding$custom[!zenodo_funding_key(funding$custom) %in% zenodo_funding_key(now)], now)
+  record$metadata$funding <- unname(all[order(match(zenodo_funding_key(all), funding$order))])
+  # Zenodo describes a licence of its vocabulary in full (title, icon), and
+  # accepts only its id back
+  if (length(record$metadata$rights) > 0) {
+    record$metadata$rights <- lapply(record$metadata$rights, \(r) if (is.null(r[["id"]])) r else list(id = r[["id"]]))
+  }
+  saved <- api(path) %>%
+    zenodo_rdm() %>%
+    httr2::req_method("PUT") %>%
+    httr2::req_body_json(record, auto_unbox = TRUE, null = "null") %>%
+    zenodo_perform()
+
+  # InvenioRDM saves a draft that has errors, and lists them in its answer
+  # instead of failing. Errors outside the metadata, such as files not yet
+  # uploaded, are expected of a draft.
+  wanted <- zenodo_funding_key(funding$custom)
+  errors <- Filter(\(e) startsWith(zenodo_or(e$field, ""), "metadata"), zenodo_or(saved$errors, list()))
+  missing <- setdiff(wanted, zenodo_funding_key(zenodo_or(saved$metadata$funding, list())))
+  if (length(errors) > 0 || length(missing) > 0) {
+    details <- vapply(errors, \(e) paste0(e$field, ": ", paste(unlist(e$messages), collapse = " ")), character(1))
+    stop("Draft ", id, " has its new metadata, but Zenodo did not take back the funding that is not in ",
+         "its award vocabulary (", paste(wanted, collapse = ", "), ")",
+         if (length(details) > 0) paste0(": ", paste(details, collapse = "; ")), ". ",
+         "Run again with `draft = ", id, "`, or add it to the draft on Zenodo before publishing.",
+         call. = FALSE)
+  }
+  message("Kept funding that is not in Zenodo's award vocabulary: ", paste(wanted, collapse = ", "))
+  invisible(saved)
 }
 
 zenodo_description <- function(metadata, description_file, publication_date) {

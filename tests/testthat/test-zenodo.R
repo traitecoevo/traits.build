@@ -215,10 +215,38 @@ test_that("zenodo_compare() matches a mistyped URL scheme", {
 
 # ---- deposit, with Zenodo mocked -------------------------------------------
 
-# A fake Zenodo: records the requests and answers them
-zenodo_fake <- function(previous, draft_files = list(), submitted = FALSE, concept = "3568417") {
+# Funding as InvenioRDM returns it: an award of Zenodo's vocabulary has an id,
+# one typed into the web form (a custom award) has a number and a title only
+zenodo_test_award <- function(funder, number, custom = FALSE) {
+  award <- list(number = number, title = list(en = paste("Award", number)),
+                identifiers = list(list(identifier = paste0("https://example.org/", number), scheme = "url")))
+  if (!custom) award <- c(list(id = paste0(funder, "::", number)), award)
+  list(funder = list(id = funder, name = paste("Funder", funder)), award = award)
+}
+
+zenodo_test_funding <- function() {
+  list(zenodo_test_award("038sjwq14", "DP720A", custom = TRUE),
+       zenodo_test_award("05mmh0f86", "FT160100113"),
+       zenodo_test_award("038sjwq14", "TD044", custom = TRUE))
+}
+
+zenodo_award_label <- function(funding) {
+  vapply(funding, \(f) f$award[["id"]] %or% paste0("custom ", f$award$number), character(1))
+}
+
+# A fake Zenodo: records the requests and answers them. `funding` is the
+# draft's and `previous_funding` the latest version's, in InvenioRDM's format.
+# As on Zenodo, the deposition API refuses an award that is not in the
+# vocabulary and removes the funding it is not sent; `rdm_errors` are returned
+# by the InvenioRDM API when the draft is saved.
+zenodo_fake <- function(previous, draft_files = list(), submitted = FALSE, concept = "3568417",
+                        funding = list(), previous_funding = funding, rdm_errors = list()) {
   env <- new.env()
   env$requests <- list()
+  env$funding <- funding
+  vocabulary <- c("05mmh0f86::FT160100113", "05mmh0f86::DE170100208")
+  licence <- list(id = "cc-by-4.0", title = list(en = "Creative Commons Attribution 4.0 International"),
+                  icon = "cc-by-icon")
   env$handler <- function(req) {
     method <- req$method %or% (if (is.null(req$body)) "GET" else "POST")
     url <- req$url
@@ -235,8 +263,31 @@ zenodo_fake <- function(previous, draft_files = list(), submitted = FALSE, conce
                                   doi = "10.5281/zenodo.99", creators = previous$creators),
                   links = list(html = "https://sandbox.zenodo.org/deposit/99",
                                bucket = "https://sandbox.zenodo.org/api/files/bucket-99"))
+    rdm_draft <- function() {
+      list(id = "99", is_draft = TRUE, pids = structure(list(), names = character()),
+           metadata = list(title = "old", rights = list(licence), funding = env$funding))
+    }
+    # The deposition API lists every award as <funder>::<number>, custom or not
+    if (length(env$funding) > 0) {
+      draft$metadata$grants <- lapply(env$funding, \(f) list(id = paste0(f$funder$id, "::", f$award$number)))
+    }
     if (grepl("/records/.*/versions/latest$", url)) {
       json(list(id = 15L, conceptrecid = "3568417", metadata = previous))
+    } else if (grepl("/records/15$", url)) {
+      json(list(id = "15", metadata = list(title = "old", funding = previous_funding)))
+    } else if (grepl("/records/99/draft$", url)) {
+      if (method == "PUT") {
+        described <- Filter(\(r) !is.null(r[["id"]]) && length(r) > 1, body$metadata$rights)
+        if (length(described) > 0) {
+          return(json(c(rdm_draft(), list(errors = list(list(field = "metadata.rights.0.icon",
+                                                             messages = list("Unknown field.")))))))
+        }
+        env$funding <- body$metadata$funding
+        return(json(c(rdm_draft(), list(errors = c(
+          list(list(field = "files.enabled", messages = list("Missing uploaded files."))), rdm_errors
+        )))))
+      }
+      json(rdm_draft())
     } else if (grepl("/actions/newversion$", url)) {
       json(list(id = 15L, links = list(latest_draft = "https://sandbox.zenodo.org/api/deposit/depositions/99")))
     } else if (grepl("/depositions/99/files$", url)) {
@@ -244,7 +295,14 @@ zenodo_fake <- function(previous, draft_files = list(), submitted = FALSE, conce
     } else if (grepl("/depositions/99/files/", url)) {
       httr2::response(status_code = 204L, url = url)
     } else if (grepl("/depositions/99$", url)) {
-      if (method == "PUT") draft$metadata <- body$metadata
+      if (method == "PUT") {
+        ids <- vapply(body$metadata$grants, \(g) g$id, character(1))
+        if (!all(ids %in% vocabulary)) {
+          return(json(list(message = paste0("Invalid value ", setdiff(ids, vocabulary)[1], ".")), 400L))
+        }
+        env$funding <- lapply(ids, \(i) zenodo_test_award(sub("::.*$", "", i), sub("^.*::", "", i)))
+        draft$metadata <- body$metadata
+      }
       json(draft)
     } else if (grepl("/bucket-99/", url)) {
       f <- req$body$data
@@ -457,7 +515,7 @@ test_that("zenodo_deposit() with record = NA creates a new deposition without co
   out <- suppressMessages(zenodo_deposit(new, record = NA, token = "x"))
   expect_null(out$comparison)
   calls <- vapply(fake$requests, \(r) paste(r$method, sub("^.*/api/", "", r$url)), character(1))
-  expect_equal(calls, c("POST deposit/depositions", "PUT deposit/depositions/99"))
+  expect_equal(calls, c("POST deposit/depositions", "GET records/99/draft", "PUT deposit/depositions/99"))
 })
 
 test_that("the metadata Zenodo receives has arrays where Zenodo needs them", {
@@ -553,6 +611,7 @@ test_that("zenodo_deposit() reports Zenodo's errors, a missing upload link and a
   # Zenodo's validation errors are shown
   httr2::local_mocked_responses(function(req) {
     if (grepl("depositions$", req$url)) return(json(req$url, draft, 201L))
+    if (grepl("/draft$", req$url)) return(json(req$url, list(id = "99", metadata = list(title = "x"))))
     json(req$url, list(message = "Validation error.", errors = list(list(field = "metadata.creators", messages = list("Missing data")))), 400L)
   })
   expect_error(suppressMessages(zenodo_deposit(new, record = NA, token = "x")), "metadata.creators: Missing data")
@@ -591,4 +650,108 @@ test_that("data collectors are sorted by surname, then given names, the same in 
   withr::with_locale(c(LC_COLLATE = "C"), {
     expect_equal(vapply(traits.build:::zenodo_sort_people(people), \(p) p$name, character(1)), sorted)
   })
+})
+
+# ---- funding that is not in Zenodo's award vocabulary (#344) ----------------
+
+zenodo_test_unchanged <- function() {
+  new <- zenodo_metadata(zenodo_test_database(), description_file = NULL)
+  new$grants <- NULL
+  new
+}
+
+test_that("zenodo_plan_funding() sends each award through the API that can write it", {
+  plan <- traits.build:::zenodo_plan_funding
+  funding <- zenodo_test_funding()
+
+  # No new grants: everything is kept, the custom awards apart
+  kept <- plan(funding, funding)
+  expect_equal(kept$grants, list(list(id = "05mmh0f86::FT160100113")))
+  expect_equal(zenodo_award_label(kept$custom), c("custom DP720A", "custom TD044"))
+  expect_equal(kept$order, c("DP720A", "FT160100113", "TD044"))
+
+  # A custom award is one without an id, whatever else it has: `$id` would
+  # match its `identifiers`
+  expect_false(is.null(funding[[1]]$award$id))
+  expect_null(funding[[1]]$award[["id"]])
+
+  # New grants replace the awards; one naming a custom award is that award
+  named <- plan(funding, funding, list(list(id = "05mmh0f86::DE170100208"), list(id = "038sjwq14::TD044")))
+  expect_equal(named$grants, list(list(id = "05mmh0f86::DE170100208")))
+  expect_equal(zenodo_award_label(named$custom), "custom TD044")
+  expect_equal(named$order, c("DE170100208", "TD044"))
+
+  # A funder without an award is not a grant, so new grants leave it alone
+  funder_only <- list(funder = list(name = "A philanthropist"))
+  with_funder <- plan(c(funding, list(funder_only)), list(), list(list(id = "05mmh0f86::DE170100208")))
+  expect_equal(with_funder$custom, list(funder_only))
+
+  # Nothing to keep, nothing to do
+  none <- plan(list(), list())
+  expect_equal(none$grants, list())
+  expect_length(none$custom, 0)
+})
+
+test_that("zenodo_deposit() keeps the previous version's custom awards", {
+  fake <- zenodo_fake(zenodo_test_previous(), funding = zenodo_test_funding())
+  httr2::local_mocked_responses(fake$handler)
+  messages <- capture_messages(
+    out <- zenodo_deposit(zenodo_test_unchanged(), record = 3568417, token = "x", allow_removals = TRUE)
+  )
+  expect_equal(out$id, 99L)
+  expect_true(any(grepl("not in Zenodo's award vocabulary: DP720A, TD044", messages)))
+
+  # All three awards are on the draft, in the order they had
+  expect_equal(zenodo_award_label(fake$funding),
+               c("custom DP720A", "05mmh0f86::FT160100113", "custom TD044"))
+
+  # The deposition API was sent only the award it accepts
+  puts <- Filter(\(r) r$method == "PUT", fake$requests)
+  expect_equal(vapply(puts, \(r) sub("^.*/api/", "", r$url), character(1)),
+               c("deposit/depositions/99", "records/99/draft"))
+  expect_equal(puts[[1]]$body$metadata$grants, list(list(id = "05mmh0f86::FT160100113")))
+  # and the InvenioRDM API a licence by its id alone, which is all it accepts
+  expect_equal(puts[[2]]$body$metadata$rights, list(list(id = "cc-by-4.0")))
+  expect_equal(puts[[2]]$body$metadata$title, "old")
+})
+
+test_that("zenodo_deposit() writes new grants that name a custom award", {
+  new <- zenodo_test_unchanged()
+  new$grants <- list(list(id = "05mmh0f86::DE170100208"), list(id = "038sjwq14::DP720A"))
+  fake <- zenodo_fake(zenodo_test_previous(), funding = zenodo_test_funding())
+  httr2::local_mocked_responses(fake$handler)
+  suppressMessages(zenodo_deposit(new, record = 3568417, token = "x", allow_removals = TRUE))
+  expect_equal(zenodo_award_label(fake$funding), c("05mmh0f86::DE170100208", "custom DP720A"))
+})
+
+test_that("zenodo_deposit() makes one more request when there are no custom awards", {
+  fake <- zenodo_fake(zenodo_test_previous(), funding = zenodo_test_funding()[2])
+  httr2::local_mocked_responses(fake$handler)
+  suppressMessages(zenodo_deposit(zenodo_test_unchanged(), record = 3568417, token = "x", allow_removals = TRUE))
+  expect_equal(zenodo_award_label(fake$funding), "05mmh0f86::FT160100113")
+  calls <- vapply(fake$requests, \(r) paste(r$method, sub("^.*/api/", "", r$url)), character(1))
+  expect_false("PUT records/99/draft" %in% calls)
+})
+
+test_that("zenodo_deposit() puts back custom awards an interrupted run removed", {
+  # The draft was left with the vocabulary award only
+  fake <- zenodo_fake(zenodo_test_previous(), funding = zenodo_test_funding()[2],
+                      previous_funding = zenodo_test_funding())
+  httr2::local_mocked_responses(fake$handler)
+  suppressMessages(
+    zenodo_deposit(zenodo_test_unchanged(), record = 3568417, draft = 99, token = "x", allow_removals = TRUE)
+  )
+  expect_equal(zenodo_award_label(fake$funding),
+               c("custom DP720A", "05mmh0f86::FT160100113", "custom TD044"))
+})
+
+test_that("zenodo_deposit() stops if Zenodo does not take the custom awards back", {
+  fake <- zenodo_fake(zenodo_test_previous(), funding = zenodo_test_funding(),
+                      rdm_errors = list(list(field = "metadata.funding.0.award.title",
+                                             messages = list("Missing data for required field."))))
+  httr2::local_mocked_responses(fake$handler)
+  expect_error(
+    suppressMessages(zenodo_deposit(zenodo_test_unchanged(), record = 3568417, token = "x", allow_removals = TRUE)),
+    "DP720A, TD044.*metadata.funding.0.award.title: Missing data.*draft = 99"
+  )
 })
