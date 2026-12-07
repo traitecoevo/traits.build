@@ -80,10 +80,11 @@ same relation (such as the traits.build repository the build adds).
 \item \code{locations} come from \code{geo_location$geo_location_place}.
 \item \code{grants} come from \code{funding_reference}, but only for entries that give a
 \code{funder_identifier} (the funder's ROR id, such as \verb{038sjwq14} for the
-ARDC, or Crossref Funder DOI): Zenodo accepts only awards in its own
-vocabulary, identified as \verb{<funder>::<award_number>}. Without any, the
-grants are left out, and \code{\link[=zenodo_deposit]{zenodo_deposit()}} keeps those of the previous
-version.
+ARDC, or Crossref Funder DOI), as \verb{<funder>::<award_number>}. Each must be
+an award in Zenodo's vocabulary, or one already on the previous version
+(an award typed into Zenodo's web form, matched by its number and kept as
+it is there). Without any, the grants are left out, and
+\code{\link[=zenodo_deposit]{zenodo_deposit()}} keeps the previous version's funding.
 }
 
 Keywords, subjects, communities and notes are not set here, so a new
