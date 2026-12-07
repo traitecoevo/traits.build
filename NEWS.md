@@ -11,6 +11,7 @@
 
 ## Bug fixes
 
+- **`zenodo_deposit()` no longer stops on, or loses, funding that is not in Zenodo's vocabulary of awards** (#344). An award typed into Zenodo's web form on an earlier version (AusTraits' three ARDC awards) is listed by Zenodo's deposition API but refused when written back, so adding a version to such a record failed with `HTTP 400 Invalid value 038sjwq14::DP720A`. These awards are now left out of that request and written through the InvenioRDM API of the same server, which keeps them as they were; a `funding_reference` that names one by its `funder_identifier` and `award_number` keeps it too.
 - **Editing `R/custom_R_code.R` now rebuilds the datasets in the `targets` and `remake` pipelines.** `dataset_process()` sources that file of shared functions before running a dataset's `custom_R_code`, but no pipeline tracked it, so an edited function left every built dataset as it was. Every dataset now depends on it; all of them, rather than only those whose code calls the function, because a list worked out when the pipeline file is written goes stale as datasets' code changes.
 
 # traits.build 3.0.0
