@@ -75,7 +75,7 @@ metadata_create_template <- function(dataset_id,
 
       out$dataset$data_is_long_format <- data_is_long_format
 
-      data <- readr::read_csv(paste0(path, "/data.csv"), col_types = cols())
+      data <- util_read_data(dataset_data_file(path))
 
       # Setup config and select columns as appropriate
       if (data_is_long_format) {
@@ -116,7 +116,7 @@ metadata_create_template <- function(dataset_id,
       data_is_long_format <- user_responses$data_is_long_format
       out$dataset$data_is_long_format <- data_is_long_format
 
-      data <- readr::read_csv(paste0(path, "/data.csv"), col_types = cols())
+      data <- util_read_data(dataset_data_file(path))
 
       # Setup config and select columns as appropriate
       if (data_is_long_format) {
@@ -230,7 +230,7 @@ metadata_check_custom_R_code <- function(dataset_id, path_data = "data") {
   metadata <- read_metadata_dataset(dataset_id, path_data)
 
   # Load trait data and run `custom_R_code`
-  readr::read_csv(file.path(path_data, dataset_id, "data.csv"), col_types = cols(), guess_max = 100000) %>%
+  util_read_data(dataset_data_file(file.path(path_data, dataset_id))) %>%
     process_custom_code(metadata[["dataset"]][["custom_R_code"]])()
 
 }
@@ -256,8 +256,7 @@ metadata_add_traits <- function(dataset_id, user_responses = NULL) {
   metadata <- read_metadata_dataset(dataset_id)
 
   # Load and clean trait data
-  data <- readr::read_csv(file.path("data", dataset_id, "data.csv"),
-                          col_types = cols(), guess_max = 100000) %>%
+  data <- util_read_data(dataset_data_file(file.path("data", dataset_id))) %>%
     process_custom_code(metadata[["dataset"]][["custom_R_code"]])()
 
   # Get list of potential traits
@@ -492,8 +491,7 @@ metadata_add_contexts <- function(dataset_id, overwrite = FALSE, user_responses 
 
   # Load and clean trait data
   data <-
-    readr::read_csv(file.path("data", dataset_id, "data.csv"),
-                    col_types = cols(), guess_max = 100000) %>%
+    util_read_data(dataset_data_file(file.path("data", dataset_id))) %>%
     process_custom_code(metadata[["dataset"]][["custom_R_code"]])()
 
   # `read_csv` parses time-like columns as `hms`, which reformats the text in
@@ -652,8 +650,7 @@ metadata_add_identifiers <- function(dataset_id, overwrite = FALSE,
 
   # Load and clean trait data
   data <-
-    readr::read_csv(file.path("data", dataset_id, "data.csv"),
-                    col_types = cols(), guess_max = 100000) %>%
+    util_read_data(dataset_data_file(file.path("data", dataset_id))) %>%
     process_custom_code(metadata[["dataset"]][["custom_R_code"]])()
 
   # Get list of potential columns
@@ -1105,10 +1102,7 @@ util_check_converted_sources <- function(dataset_id, path_data) {
     }
 
     # Read as `dataset_test()` reads it, typed, since `custom_R_code` expects that
-    data <- readr::read_csv(
-      file.path(path_data, dataset_id, "data.csv"),
-      col_types = readr::cols(), guess_max = 1e5, progress = FALSE
-    )
+    data <- util_read_data(dataset_data_file(file.path(path_data, dataset_id)))
     data <- process_custom_code(metadata[["dataset"]][["custom_R_code"]])(data)
     traits <- metadata[["traits"]] %>% traits.use::convert_list_to_df2()
     source_ids <- dataset_test_source_id_values(metadata, traits, data)
@@ -1739,11 +1733,15 @@ build_setup_pipeline <- function(dataset_ids = dir("data"),
     stop("cannot find data directory: ", path)
   }
 
-  # Check directories have both files
+  # Check directories have both their metadata and their data (`data.csv`,
+  # `data.parquet` or a `data.parquet/` folder)
   has_both_files <-
     sapply(
       dataset_ids,
-      function(id) sprintf("%s/%s/%s", path, id, c("data.csv", "metadata.yml")) %>% file.exists() %>% all()
+      function(id) {
+        file.exists(sprintf("%s/%s/metadata.yml", path, id)) &&
+          !is.na(dataset_data_file(sprintf("%s/%s", path, id), must_exist = FALSE))
+      }
     )
 
   dataset_ids <- dataset_ids[has_both_files]
@@ -1759,6 +1757,7 @@ build_setup_pipeline <- function(dataset_ids = dir("data"),
       files <- pipeline_dataset_files(sprintf("%s/%s/metadata.yml", path, id))
       list(
         dataset_id = id,
+        data_file = basename(dataset_data_file(sprintf("%s/%s", path, id))),
         files = unname(Map(function(name, file) list(name = name, file = file),
                            names(files), files)),
         # FALSE, not an empty list -- whisker renders a section for any
@@ -1862,15 +1861,18 @@ pipeline_dataset_files <- function(path) {
   # indexing into it would stop the whole pipeline being written;
   # `dataset_test()` is what reports it
   source <- if (is.list(declared[["source"]])) declared[["source"]]
+  code <- if (is.list(declared[["dataset"]])) declared[["dataset"]][["custom_R_code"]]
   candidates <- list(
     locations = declared[["locations"]],
     sources = source[["source"]],
-    secondary_sources = source[["secondary"]]
+    secondary_sources = source[["secondary"]],
+    custom_R_code = if (util_custom_code_is_file(code)) util_custom_code_trim(code)
   )
   is_file <- c(
     util_locations_is_file(candidates$locations),
     util_sources_is_file(candidates$sources),
-    util_sources_is_file(candidates$secondary_sources)
+    util_sources_is_file(candidates$secondary_sources),
+    !is.null(candidates$custom_R_code)
   )
   vapply(candidates[is_file], identity, character(1))
 }

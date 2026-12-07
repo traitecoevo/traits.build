@@ -77,7 +77,7 @@ list(
   # Build each source
 {{#dataset_ids}}
   tar_target(file_{{dataset_id}}_metadata, "{{path}}/{{dataset_id}}/metadata.yml", format = "file"),
-  tar_target(file_{{dataset_id}}_data, "{{path}}/{{dataset_id}}/data.csv", format = "file"),
+  tar_target(file_{{dataset_id}}_data, "{{path}}/{{dataset_id}}/{{data_file}}", format = "file"),
 {{#has_files}}
 {{#files}}
   tar_target(file_{{dataset_id}}_{{name}}, "{{path}}/{{dataset_id}}/{{file}}", format = "file"),

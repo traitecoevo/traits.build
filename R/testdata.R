@@ -84,8 +84,15 @@ dataset_test_worker <-
 
       test_that(dataset_id, {
 
-        ## Files exist
-        files <- file.path(s, c("data.csv", "metadata.yml"))
+        ## Files exist: `metadata.yml`, and the data as `data.csv`,
+        ## `data.parquet` or a `data.parquet/` folder of Parquet files
+        data_file <- tryCatch(dataset_data_file(s, must_exist = FALSE), error = function(e) e)
+        if (inherits(data_file, "error")) {
+          test_expect_true(FALSE, info = sprintf("%s\t%s", red(s), conditionMessage(data_file)))
+          test_stop_dataset()
+        }
+        if (is.na(data_file)) data_file <- file.path(s, "data.csv")
+        files <- c(data_file, file.path(s, "metadata.yml"))
         for (f in files) {
           test_expect_true(file.exists(f), info = sprintf("%s\tfile does not exist", red(f)))
         }
@@ -100,13 +107,17 @@ dataset_test_worker <-
         )
 
         ## Check for other files
-        vals <- c("data.csv", "metadata.yml", "raw", "output", "README.md")
+        vals <- c(basename(data_file), "metadata.yml", "raw", "output", "README.md")
 
-        # A dataset whose `locations:` names a csv file is allowed to hold it,
-        # as is one whose reference lists name a .yml or .bib file
+        # A dataset whose `locations:` names a csv or Parquet file is allowed to
+        # hold it, as is one whose reference lists name a .yml or .bib file, and
+        # one whose `custom_R_code` names an R file
         declared <- metadata
         if (util_locations_is_file(declared[["locations"]])) {
           vals <- c(vals, declared[["locations"]])
+        }
+        if (util_custom_code_is_file(declared[["dataset"]][["custom_R_code"]])) {
+          vals <- c(vals, util_custom_code_trim(declared[["dataset"]][["custom_R_code"]]))
         }
         for (type in c("source", "secondary")) {
           if (util_sources_is_file(declared[["source"]][[type]])) {
@@ -120,24 +131,32 @@ dataset_test_worker <-
           label = "folder"
         )
 
-        ## `data.csv`
+        ## The data
         f <- files[1]
-        # A row readr cannot parse gives a warning; the check below reports the
-        # problems themselves, naming each line
-        test_expect_no_error(
-          data <- suppressWarnings(
-            read_csv(f, col_types = cols(), guess_max = 1e5, progress = FALSE) # Time columns get reformatted
-          ),
-          info = paste0(red(f), "\treading the file")
-        )
+        if (util_is_parquet(f)) {
+          # Parquet stores each column's type, so there is nothing to misparse
+          test_expect_no_error(
+            data <- util_read_parquet(f),
+            info = paste0(red(f), "\treading the file")
+          )
+        } else {
+          # A row readr cannot parse gives a warning; the check below reports the
+          # problems themselves, naming each line
+          test_expect_no_error(
+            data <- suppressWarnings(
+              read_csv(f, col_types = cols(), guess_max = 1e5, progress = FALSE) # Time columns get reformatted
+            ),
+            info = paste0(red(f), "\treading the file")
+          )
 
-        ## Check no issues flagged when parsing file. Every later check would
-        ## run on the misread rows, so stop here, as for a file that won't read
-        test_expect_true(
-          nrow(readr::problems(data)) == 0,
-          info = paste0(red(f), "\t", util_format_read_problems(readr::problems(data)))
-        )
-        if (nrow(readr::problems(data)) > 0) test_stop_dataset()
+          ## Check no issues flagged when parsing file. Every later check would
+          ## run on the misread rows, so stop here, as for a file that won't read
+          test_expect_true(
+            nrow(readr::problems(data)) == 0,
+            info = paste0(red(f), "\t", util_format_read_problems(readr::problems(data)))
+          )
+          if (nrow(readr::problems(data)) > 0) test_stop_dataset()
+        }
 
         test_expect_dataframe_valid(data, info = paste0(red(f), "\tdata"), label = "column names")
 
@@ -147,14 +166,25 @@ dataset_test_worker <-
 
         # Read here rather than via `read_metadata()`, because the checks below
         # need the yaml exactly as written. A `locations:` entry naming a csv
-        # file is resolved separately, so both forms are checked the same way
-        # from here on.
+        # or Parquet file is resolved separately, so both forms are checked the
+        # same way from here on.
         if (util_locations_is_file(metadata[["locations"]])) {
 
           locations_file <- file.path(s, metadata[["locations"]])
 
+          # A csv is checked line by line; a Parquet file, which has no lines,
+          # cell by cell, each column's name first
+          if (util_is_parquet(locations_file)) {
+            locations_text <- tryCatch(
+              util_read_parquet(locations_file) %>%
+                purrr::imap(~ c(.y, as.character(.x))) %>% unlist(use.names = FALSE),
+              error = function(e) character()
+            )
+          } else {
+            locations_text <- readLines(locations_file, encoding = "UTF-8", warn = FALSE)
+          }
           test_expect_allowed_text(
-            readLines(locations_file, encoding = "UTF-8", warn = FALSE),
+            locations_text,
             info = paste0(red(locations_file), "\tlocations"), label = "locations"
           )
 
@@ -243,8 +273,19 @@ dataset_test_worker <-
           )
         }
 
-        ## Custom R code
+        ## Custom R code, read from the file it names if it names one
         txt <- metadata[["dataset"]][["custom_R_code"]]
+        if (util_custom_code_is_file(txt)) {
+          code_file <- file.path(s, util_custom_code_trim(txt))
+          test_expect_no_error(
+            txt <- util_read_custom_code_file(txt, f),
+            info = paste0(red(code_file), "\t`custom_R_code`")
+          )
+          test_expect_allowed_text(
+            strsplit(txt, "\n", fixed = TRUE)[[1]],
+            info = paste0(red(code_file), "\t`custom_R_code`"), label = "custom_R_code"
+          )
+        }
         # Check that `custom_R_code` is immediately followed by `collection_date`
         test_expect_equal(
           metadata[["dataset"]][which(names(metadata[["dataset"]]) == "custom_R_code") + 1] %>% names(),
@@ -1246,7 +1287,7 @@ dataset_test_worker <-
           test_expect_no_error(
             dataset <- test_build_dataset(
               file.path(path_data, dataset_id, "metadata.yml"),
-              file.path(path_data, dataset_id, "data.csv"),
+              files[1],
               dataset_id,
               definitions,
               unit_conversions,

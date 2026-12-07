@@ -620,33 +620,149 @@ util_append_to_list <- function(my_list, to_append) {
   my_list
 }
 
+# The names a dataset's data may have, in the order they are looked for
+dataset_data_names <- c("data.csv", "data.parquet")
+
+
+#' Find a dataset's data
+#'
+#' A dataset's data are held in `data.csv`, in `data.parquet`, or in a folder
+#' `data.parquet/` whose `.parquet` files are read together (for example one
+#' file per group of traits, so that a new group is a new file and the others
+#' are left as they are). A dataset holds exactly one of these. Reading Parquet
+#' needs the `nanoparquet` package.
+#'
+#' @param path Folder of the dataset, such as `"data/Falster_2003"`
+#' @param must_exist Stop if the dataset has no data? If `FALSE`, `NA` is
+#'   returned instead
+#'
+#' @return Path of the dataset's data file or folder
+#' @export
+#' @examples \dontrun{
+#' dataset_data_file("data/Falster_2003")
+#' }
+dataset_data_file <- function(path, must_exist = TRUE) {
+
+  found <- file.path(path, dataset_data_names)
+  found <- found[file.exists(found)]
+
+  if (length(found) > 1) {
+    stop(
+      sprintf(
+        "%s holds both %s; a dataset's data are in one of them",
+        path, paste(basename(found), collapse = " and ")
+      ),
+      call. = FALSE
+    )
+  }
+
+  if (length(found) == 0) {
+    if (!must_exist) return(NA_character_)
+    stop(
+      sprintf(
+        "%s holds no data: expected one of %s",
+        path, paste(dataset_data_names, collapse = ", ")
+      ),
+      call. = FALSE
+    )
+  }
+
+  found
+}
+
+
+#' Is this a Parquet file, or a folder of them?
+#'
+#' @param path A file or folder name
+#'
+#' @return `TRUE` for a name ending `.parquet`
+#' @noRd
+util_is_parquet <- function(path) {
+  grepl("\\.parquet$", path, ignore.case = TRUE)
+}
+
+
+#' Read a Parquet file, or every `.parquet` file in a folder, as one tibble
+#'
+#' The files of a folder are read in the order of their names and their rows
+#' bound together; a column one file lacks is filled with `NA`. Factor columns
+#' (a file written from R by arrow keeps them) are returned as text, as a csv's
+#' would be. nanoparquet rather than arrow, because it has no system
+#' dependencies and a small install; it reads every column type a dataset uses.
+#'
+#' @param path A `.parquet` file, or a folder of them
+#'
+#' @return A tibble
+#' @noRd
+util_read_parquet <- function(path) {
+
+  util_require_package("nanoparquet", "to read Parquet files.")
+
+  files <- if (dir.exists(path)) {
+    sort(list.files(path, pattern = "\\.parquet$", full.names = TRUE, ignore.case = TRUE), method = "radix")
+  } else {
+    path
+  }
+
+  if (length(files) == 0) {
+    stop(sprintf("%s holds no .parquet files", path), call. = FALSE)
+  }
+
+  files %>%
+    lapply(function(f) tibble::as_tibble(nanoparquet::read_parquet(f))) %>%
+    dplyr::bind_rows() %>%
+    dplyr::mutate(dplyr::across(dplyr::where(is.factor), as.character))
+}
+
+
+#' Read a dataset's data
+#'
+#' Reads `data.csv` with each column's type guessed, as the build always has,
+#' or Parquet (a file or a folder of them, see [dataset_data_file()]) with the
+#' types stored in it. Either way `custom_R_code` then gets typed columns.
+#'
+#' @param path The dataset's data, as [dataset_data_file()] gives it
+#'
+#' @return A tibble
+#' @noRd
+util_read_data <- function(path) {
+
+  if (util_is_parquet(path)) {
+    util_read_parquet(path)
+  } else {
+    readr::read_csv(path, col_types = readr::cols(), guess_max = 100000, progress = FALSE)
+  }
+}
+
+
 # Default name for a dataset's separate locations file, and the number of
 # locations beyond which holding them in `metadata.yml` stops being reasonable
 locations_file_default <- "locations.csv"
 locations_file_suggest_at <- 1000
 
 
-#' Is this `locations:` block a reference to a separate csv file?
+#' Is this `locations:` block a reference to a separate file?
 #'
 #' @param locations The `locations` element of a metadata list
 #'
-#' @return `TRUE` for a single string naming a `.csv` file
+#' @return `TRUE` for a single string naming a `.csv` or `.parquet` file
 #' @noRd
 util_locations_is_file <- function(locations) {
   is.character(locations) &&
     length(locations) == 1 &&
     !is.na(locations) &&
-    grepl("\\.csv$", locations, ignore.case = TRUE)
+    grepl("\\.(csv|parquet)$", locations, ignore.case = TRUE)
 }
 
 
-#' Read a dataset's locations from a separate csv file
+#' Read a dataset's locations from a separate csv or Parquet file
 #'
 #' A `locations:` block holding one entry per georeferenced record makes a
 #' `metadata.yml` unreadable and unreviewable -- `AVH_2026` in `austraits.build`
 #' reaches 162,469 locations and 487,518 lines (#263). Such a dataset can
-#' instead name a csv file, `locations: locations.csv`, kept beside
-#' `metadata.yml` and read from here.
+#' instead name a file, `locations: locations.csv` or
+#' `locations: locations.parquet`, kept beside `metadata.yml` and read from here.
+#' Parquet keeps a large table small (#345); it needs the `nanoparquet` package.
 #'
 #' The file is read one column per location property, which is the shape
 #' `austraits$locations %>% tidyr::spread(location_property, value)` returns and
@@ -661,9 +777,10 @@ util_locations_is_file <- function(locations) {
 #' the yaml. A cell holding **`.na`** is the same "recorded, but unknown" that
 #' `.na` means in the yaml, and is kept as a location property with a missing
 #' value. Nothing else is treated as missing, so a location genuinely named
-#' `NA` survives being written out and read back.
+#' `NA` survives being written out and read back. In a Parquet file a null cell
+#' is an empty one, and every column is turned to text, as a csv's is read.
 #'
-#' @param file Name of the csv file, relative to the metadata file
+#' @param file Name of the csv or Parquet file, relative to the metadata file
 #' @param path Location of the metadata file
 #'
 #' @return A tibble, carrying the file it was read from as an attribute
@@ -677,7 +794,7 @@ util_read_locations_file <- function(file, path) {
       sprintf(
         paste0(
           "%s declares `locations: %s`, but %s does not exist.\n",
-          "  A `locations:` entry naming a .csv file is read from that file, ",
+          "  A `locations:` entry naming a .csv or .parquet file is read from that file, ",
           "which must sit beside `metadata.yml`."
         ),
         path, file, full
@@ -690,19 +807,26 @@ util_read_locations_file <- function(file, path) {
   # read as missing -- an empty cell means the property is absent for this
   # location, and `.na` means recorded but unknown. Both are handled in
   # `process_format_locations()`, which is where the distinction matters
-  locations <- readr::read_csv(
-    full,
-    col_types = readr::cols(.default = readr::col_character()),
-    na = character(),
-    progress = FALSE
-  )
+  if (util_is_parquet(full)) {
+    # Every column as text, and a null cell as an empty one, so that both kinds
+    # of file reach `process_format_locations()` alike
+    locations <- util_read_parquet(full) %>%
+      dplyr::mutate(dplyr::across(dplyr::everything(), ~ dplyr::coalesce(as.character(.x), "")))
+  } else {
+    locations <- readr::read_csv(
+      full,
+      col_types = readr::cols(.default = readr::col_character()),
+      na = character(),
+      progress = FALSE
+    )
+  }
 
   if (!"location_name" %in% names(locations)) {
     stop(
       sprintf(
         paste0(
           "%s has no `location_name` column, so its rows cannot be matched to ",
-          "the location names in `data.csv`.\n  Columns found: %s"
+          "the location names in the dataset's data.\n  Columns found: %s"
         ),
         full, paste(names(locations), collapse = ", ")
       ),
@@ -1369,13 +1493,81 @@ util_read_yaml_chunked <- function(path, chunk = 500L, threshold = 1000L) {
 }
 
 
+#' Trim the quotes and white space around `custom_R_code`
+#'
+#' @param txt The `custom_R_code` field, as written
+#'
+#' @return The code, or file name, without them
+#' @noRd
+util_custom_code_trim <- function(txt) {
+  stringi::stri_trim_both(txt, "[^'\"\\ \\n]", negate = FALSE)
+}
+
+
+#' Does `custom_R_code` name a file?
+#'
+#' `custom_R_code: custom_R_code.R` names an R file beside `metadata.yml`, read
+#' in place of code written inline (#345). A name is a single word, with no
+#' white space, ending `.R`; inline code is never that.
+#'
+#' @param txt The `custom_R_code` field, as written
+#'
+#' @return `TRUE` if it names a file
+#' @noRd
+util_custom_code_is_file <- function(txt) {
+  is.character(txt) &&
+    length(txt) == 1 &&
+    !is.na(txt) &&
+    grepl("^[^\\s'\"]+\\.[Rr]$", util_custom_code_trim(txt), perl = TRUE)
+}
+
+
+#' Read `custom_R_code` from a file
+#'
+#' The code is kept as written, line breaks and comments included, and carries
+#' the file name as an attribute: [process_custom_code()] then parses it as it
+#' is, rather than squashing it onto one line as it does code written inline, and
+#' [write_metadata()] writes the file name back rather than the code.
+#'
+#' @param file Name of the R file, relative to the metadata file
+#' @param path Location of the metadata file
+#'
+#' @return The code, a single string, with attribute `custom_R_code_file`
+#' @noRd
+util_read_custom_code_file <- function(file, path) {
+
+  file <- util_custom_code_trim(file)
+  full <- file.path(dirname(path), file)
+
+  if (!file.exists(full)) {
+    stop(
+      sprintf(
+        paste0(
+          "%s declares `custom_R_code: %s`, but %s does not exist.\n",
+          "  A `custom_R_code` entry naming a .R file is read from that file, ",
+          "which is named relative to `metadata.yml`."
+        ),
+        path, file, full
+      ),
+      call. = FALSE
+    )
+  }
+
+  code <- paste(readLines(full, encoding = "UTF-8", warn = FALSE), collapse = "\n")
+  attr(code, "custom_R_code_file") <- file
+  code
+}
+
+
 #' Read in a `metadata.yml` file for a study
 #'
 #' A dataset's `locations:` may either list the locations inline, or name a csv
-#' file beside `metadata.yml` -- `locations: locations.csv` -- which is read in
-#' its place and returned as a tibble. Likewise either reference list in
-#' `source:` -- `source` or `secondary` -- may name a `.yml` or `.bib` file,
-#' which is read in its place (see [util_flatten_sources()]).
+#' or Parquet file beside `metadata.yml` -- `locations: locations.csv` -- which
+#' is read in its place and returned as a tibble. Likewise either reference list
+#' in `source:` -- `source` or `secondary` -- may name a `.yml` or `.bib` file,
+#' which is read in its place (see [util_flatten_sources()]), and
+#' `custom_R_code` may name an R file -- `custom_R_code: custom_R_code.R` --
+#' whose code is read in its place, as written.
 #'
 #' @param path Location of the metadata file
 #' @importFrom rlang .data
@@ -1408,6 +1600,11 @@ read_metadata <- function(path) {
       data2[code_start:code_end] %>%
       gsub("custom_R_code:", "", ., fixed = TRUE) %>%
       paste(collapse = "\n")
+
+    if (util_custom_code_is_file(data$dataset$custom_R_code)) {
+      data$dataset$custom_R_code <-
+        util_read_custom_code_file(data$dataset$custom_R_code, path)
+    }
   }
 
   data
@@ -1447,24 +1644,35 @@ read_metadata_dataset <- function(dataset_id, path_data = "data") {
 write_metadata <- function(data, path, style_code = FALSE) {
 
   y <- data
-  y$dataset$custom_R_code <- NA
+  # Code read from a file is left in it, and referred to by name
+  code_file <- attr(data$dataset$custom_R_code, "custom_R_code_file")
+  y$dataset$custom_R_code <- if (is.null(code_file)) NA else code_file
 
   # For metadata files that don't yet include "identifiers", add before writing file
   if (!"identifiers" %in% names(y)) {
     y["identifiers"] <- NA
   }
 
-  # Locations held in a separate csv are written back to it, and referred to
-  # from the yaml by name rather than inlined
+  # Locations held in a separate csv or Parquet file are written back to it,
+  # and referred to from the yaml by name rather than inlined
   if (is.data.frame(y[["locations"]])) {
     file <- attr(y[["locations"]], "locations_file")
     if (is.null(file)) file <- locations_file_default
 
     # `na = ""`, matching how the file is read: an empty cell is a property
     # this location does not record
-    readr::write_csv(
-      y[["locations"]], file.path(dirname(path), file), na = ""
-    )
+    if (util_is_parquet(file)) {
+      util_require_package("nanoparquet", "to write Parquet files.")
+      nanoparquet::write_parquet(
+        y[["locations"]] %>%
+          dplyr::mutate(dplyr::across(dplyr::everything(), ~ dplyr::coalesce(as.character(.x), ""))),
+        file.path(dirname(path), file)
+      )
+    } else {
+      readr::write_csv(
+        y[["locations"]], file.path(dirname(path), file), na = ""
+      )
+    }
     y[["locations"]] <- file
   }
 
@@ -1483,8 +1691,8 @@ write_metadata <- function(data, path, style_code = FALSE) {
     gsub(": ~", ":", ., fixed = TRUE)
 
 
-  # Reinsert custom R code
-  if (!is.na(data$dataset$custom_R_code)) {
+  # Reinsert custom R code, unless it is held in a file
+  if (is.null(code_file) && !is.na(data$dataset$custom_R_code)) {
 
     code <- data$dataset$custom_R_code
     code <- stringr::str_trim(code, side = "left")

@@ -44,7 +44,7 @@ targets:
 {{/has_files}}
   {{dataset_id}}_raw:
     command: >
-      dataset_process("{{path}}/{{dataset_id}}/data.csv",
+      dataset_process("{{path}}/{{dataset_id}}/{{data_file}}",
                   {{dataset_id}}_config,
                   schema,
                   resource_metadata,

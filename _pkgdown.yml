@@ -45,6 +45,7 @@ reference:
     - '`dataset_build`'
     - '`dataset_configure`'
     - '`dataset_process`'
+    - '`dataset_data_file`'
     - '`dataset_report`'
     - '`get_schema`'
     - '`get_unit_conversions`'

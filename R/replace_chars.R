@@ -270,6 +270,15 @@ dataset_replace_disallowed_chars <- function(dataset_id,
 
   report <- list()
 
+  # A Parquet file is not text, so it cannot be fixed in place line by line
+  if (any(util_is_parquet(files))) {
+    stop(
+      "Parquet files cannot be fixed here: replace the characters where the file ",
+      "is made, or with `custom_R_code`.",
+      call. = FALSE
+    )
+  }
+
   for (id in dataset_id) {
     for (file in files) {
 

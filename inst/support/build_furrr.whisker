@@ -18,7 +18,7 @@ dataset_ids <- {{dataset_ids_vector}}
 
 f <- function(dataset_id) {
   file_metadata <- file.path("data", dataset_id, "metadata.yml")
-  file_data <- file.path("data", dataset_id, "data.csv")
+  file_data <- dataset_data_file(file.path("data", dataset_id))
 
   dataset_build(file_metadata, file_data,
                 definitions = definitions,
