@@ -36,6 +36,7 @@ Imports:
     testthat,
     tibble,
     tools,
+    vctrs,
     whisker,
     yaml,
     lifecycle

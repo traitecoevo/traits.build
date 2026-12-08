@@ -234,11 +234,9 @@ test_expect_allowed_text <- function(object, is_data = FALSE, is_col_names = FAL
   if (length(object) > 0) {
 
     if (is_data) {
-      disallowed <-
-        object %>% lapply(check_disallowed_chars, exceptions = c("")) %>% simplify2array()
+      disallowed <- util_disallowed_chars_by_element(object, exceptions = c(""))
     } else {
-      disallowed <-
-        object %>% lapply(check_disallowed_chars) %>% simplify2array()
+      disallowed <- util_disallowed_chars_by_element(object, exceptions = util_allowed_characters())
     }
 
     check <- disallowed %>% lapply(any) %>% unlist()
@@ -276,6 +274,56 @@ test_expect_allowed_text <- function(object, is_data = FALSE, is_col_names = FAL
 
   invisible(object)
 
+}
+
+
+#' Check each element of a vector for disallowed characters
+#'
+#' Returns what `lapply(object, check_disallowed_chars, exceptions = exceptions)
+#' %>% simplify2array()` returns, wherever `test_expect_allowed_text()` reads
+#' it. Only a character held in bytes from `0x7F` up can be disallowed, so
+#' `check_disallowed_chars()` runs only on the elements holding such a byte,
+#' found in one vectorised pass; the rest are `FALSE`. Data files are checked
+#' line by line, so most elements contain no such byte.
+#'
+#' When every element splits into the same number of characters, more than
+#' one, `simplify2array()` returns a matrix, and then `test_expect_allowed_text()`
+#' reports by position in that matrix. That case is passed to the original
+#' per-element code whenever anything is flagged, so the result is the same.
+#'
+#' @param object Vector to check
+#' @param exceptions Allowed non-ASCII characters, as one string
+#' @return A list, or a vector when `simplify2array()` would give one, whose
+#'   `i`th element is `TRUE` at each disallowed character of `object[[i]]`
+#' @noRd
+util_disallowed_chars_by_element <- function(object, exceptions) {
+
+  per_element <- function() {
+    object %>% lapply(check_disallowed_chars, exceptions = exceptions) %>% simplify2array()
+  }
+
+  if (!is.character(object)) return(per_element())
+
+  # `0x7F` (DEL) is ASCII but `check_disallowed_chars()` does not allow it
+  candidates <- which(
+    stringi::stri_enc_isascii(object) %in% FALSE |
+      grepl("\177", object, fixed = TRUE, useBytes = TRUE)
+  )
+
+  if (length(candidates) == 0) return(rep(FALSE, length(object)))
+
+  # Number of pieces `util_split_chars()` gives each element: characters, or
+  # bytes for text that is not valid UTF-8; `NA` is one piece
+  valid <- validUTF8(object)
+  n_chars <- ifelse(
+    is.na(object), 1L,
+    ifelse(valid, nchar(object, type = "chars", allowNA = TRUE), nchar(object, type = "bytes"))
+  )
+  if (length(unique(n_chars)) == 1 && n_chars[1] > 1) return(per_element())
+
+  disallowed <- as.list(rep(FALSE, length(object)))
+  disallowed[candidates] <- lapply(object[candidates], check_disallowed_chars, exceptions = exceptions)
+  disallowed
 }
 
 
@@ -525,7 +573,8 @@ test_expect_list_names_contain <- function(data, expected_names, info, label) {
 
 
 test_build_dataset <- function(
-  path_metadata, path_data, info, definitions, unit_conversions, schema, resource_metadata, taxon_list) {
+  path_metadata, path_data, info, definitions, unit_conversions, schema, resource_metadata, taxon_list,
+  data = NULL, custom_R_code = NULL) {
 
   # Test it builds with no errors
   test_expect_no_error(
@@ -534,7 +583,10 @@ test_build_dataset <- function(
   )
 
   test_expect_no_error(
-    build_dataset_raw <- dataset_process(path_data, build_config, schema, resource_metadata, unit_conversions),
+    build_dataset_raw <- dataset_process_worker(
+      path_data, build_config, schema, resource_metadata, unit_conversions,
+      data = util_custom_code_output_to_reuse(data, custom_R_code, build_config)
+    ),
     info = "`dataset_process`"
   )
 
@@ -546,6 +598,48 @@ test_build_dataset <- function(
   test_expect_structure(build_dataset, info, schema, definitions, single_dataset = TRUE)
 
   build_dataset
+}
+
+
+#' The data `dataset_test()` has already put through `custom_R_code`, if the build would do the same
+#'
+#' `dataset_test()` reads the data and runs the dataset's `custom_R_code`
+#' before it builds the dataset, and the build would do both again. When the
+#' code the build reads from `metadata.yml` is the code the test ran,
+#' `process_custom_code()` treats the two alike and the build can start from
+#' the test's result. Otherwise the build reads the file itself.
+#'
+#' The code is therefore run once per test. Code that depends on anything but
+#' the data, such as random numbers or state kept between runs, is not supported.
+#'
+#' @param data The test's data after `custom_R_code`, or `NULL` if the code
+#'   failed or was not run
+#' @param custom_R_code The `custom_R_code` the test ran
+#' @param build_config The dataset's configuration, from [dataset_configure()]
+#' @return `data`, or `NULL`
+#' @noRd
+util_custom_code_output_to_reuse <- function(data, custom_R_code, build_config) {
+
+  # What `process_custom_code()` acts on: whether there is any code, and the
+  # text it parses. The test reads `metadata.yml` with `yaml::read_yaml()` and
+  # the build with `read_metadata()`, which hand inline code over differently
+  # but give the same text to parse
+  key <- function(txt) {
+    if (is.null(txt)) return(list("none"))
+    if (length(txt) != 1) return(NULL)
+    if (is.na(txt) || nchar(txt) == 0) return(list("none"))
+    if (is.null(attr(txt, "custom_R_code_file")) && util_custom_code_is_file(txt)) return(NULL)
+    list(util_custom_code_text(txt))
+  }
+
+  test_key <- key(custom_R_code)
+  build_key <- key(build_config[["metadata"]][["dataset"]][["custom_R_code"]])
+
+  if (is.null(data) || is.null(test_key) || !identical(test_key, build_key)) {
+    return(NULL)
+  }
+
+  data
 }
 
 

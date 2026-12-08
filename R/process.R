@@ -87,6 +87,32 @@ dataset_process <- function(filename_data_raw,
                             unit_conversion_functions,
                             filter_missing_values = TRUE) {
 
+  dataset_process_worker(
+    filename_data_raw, config_for_dataset, schema, resource_metadata, unit_conversion_functions,
+    filter_missing_values = filter_missing_values
+  )
+}
+
+#' Process a dataset, optionally from data that has already been read
+#'
+#' The body of [dataset_process()]. `dataset_test()` has already read the data
+#' and run its `custom_R_code` before it builds the dataset, and passes the
+#' result as `data`, so a large dataset is not read and transformed twice.
+#' `data` must be exactly what reading `filename_data_raw` and running the
+#' dataset's `custom_R_code` gives; `NULL`, the default, does both here.
+#'
+#' @inheritParams dataset_process
+#' @param data The dataset's data after its `custom_R_code`, or `NULL`
+#' @return As [dataset_process()]
+#' @noRd
+dataset_process_worker <- function(filename_data_raw,
+                                   config_for_dataset,
+                                   schema,
+                                   resource_metadata,
+                                   unit_conversion_functions,
+                                   filter_missing_values = TRUE,
+                                   data = NULL) {
+
   dataset_id <- config_for_dataset$dataset_id
   metadata <- config_for_dataset$metadata
   definitions <- config_for_dataset$definitions
@@ -115,10 +141,15 @@ dataset_process <- function(filename_data_raw,
     )
   }
 
-  # Load and clean trait data
+  # Load and clean trait data. The pipe is lazy, so the date format is
+  # checked before the data are read, whether or not they are passed in
   traits <-
-    util_read_data(filename_data_raw) %>%
-    process_custom_code(metadata[["dataset"]][["custom_R_code"]])() %>%
+    (if (is.null(data)) {
+      util_read_data(filename_data_raw) %>%
+        process_custom_code(metadata[["dataset"]][["custom_R_code"]])()
+    } else {
+      data
+    }) %>%
     process_format_collection_date(metadata)
 
   # Load and process contextual data
@@ -483,14 +514,7 @@ process_custom_code <- function(txt) {
       )
     }
 
-    txt2 <- if (from_file) {
-      as.character(txt)
-    } else {
-      # Trim white space, quotes, new line from front and back
-      txt %>% stringi::stri_trim_both("[^'\"\\ \\n]", negate = FALSE) %>%
-      # Squish internal white space, also removes new line characters
-      stringr::str_replace_all("\\s+", " ")
-    }
+    txt2 <- util_custom_code_text(txt)
     # test: txt <-" '' \n Total of 23.5 bitcoins. "
 
     function(data) {
@@ -508,6 +532,26 @@ process_custom_code <- function(txt) {
 
   }
 
+}
+
+#' The code `process_custom_code()` parses from a `custom_R_code` entry
+#'
+#' Code read from a file is parsed as written. Code written inline has the
+#' quotes, spaces and line breaks around it trimmed and its white space
+#' squashed to single spaces, because YAML readers hand it over differently:
+#' `yaml::read_yaml()` folds the lines, while [read_metadata()] keeps them.
+#'
+#' @param txt A `custom_R_code` entry with code in it
+#' @return The text to parse
+#' @noRd
+util_custom_code_text <- function(txt) {
+  if (!is.null(attr(txt, "custom_R_code_file"))) {
+    return(as.character(txt))
+  }
+  # Trim white space, quotes, new line from front and back
+  txt %>% stringi::stri_trim_both("[^'\"\\ \\n]", negate = FALSE) %>%
+    # Squish internal white space, also removes new line characters
+    stringr::str_replace_all("\\s+", " ")
 }
 
 #' Convert `collection_date` columns from the format declared in metadata
@@ -657,23 +701,22 @@ process_create_observation_id <- function(data, metadata) {
 
   # Create final `individual_id` within each species and population
   # (as identified by their segment numbers)
-  # The function `process_generate_id` ensures that values with the same
-  # `parsing_id`/`individual_id` are given the same value
-  data <-
-    data %>%
-    dplyr::group_by(.data$taxon_name, .data$population_id) %>%
-    dplyr::mutate(
-      ind_id_segment = ifelse(
-        !is.na(.data$individual_id) & .data$entity_type == "individual",
-        process_generate_id(.data$individual_id, ""),
-        NA),
-      ind_id_segment = ifelse(
-        is.na(.data$ind_id_segment) & is.na(.data$entity_type),
-        process_generate_id(.data$individual_id, "entity_unk"),
-        .data$ind_id_segment)
-    ) %>%
-    dplyr::ungroup() %>%
-    dplyr::mutate(individual_id = .data$ind_id_segment, check_for_ind = NA)
+  # Individuals are numbered within each taxon and population; rows with the
+  # same `individual_id` there get the same id
+  ind_id <- process_generate_id_by_group(
+    data[["individual_id"]], data[c("taxon_name", "population_id")]
+  )
+  ind_id_segment <- ifelse(
+    !is.na(data[["individual_id"]]) & data[["entity_type"]] == "individual",
+    ind_id,
+    NA)
+  ind_id_segment <- ifelse(
+    is.na(ind_id_segment) & is.na(data[["entity_type"]]),
+    ifelse(is.na(ind_id), NA_character_, paste0("entity_unk", ind_id)),
+    ind_id_segment)
+
+  data[["individual_id"]] <- ind_id_segment
+  data[["check_for_ind"]] <- NA
 
   ## Create `observation_id` for a single set of trait measurements made on an entity
   #  (where an entity can be an individual, population, or taxon)
@@ -770,6 +813,42 @@ process_generate_id <- function(x, prefix, sort = FALSE) {
   id <- make_id_segment(length(d), prefix)
 
   id[match(x, d)]
+}
+
+#' Generate ids within groups
+#'
+#' Within each group, the distinct non-`NA` values of `x` are numbered in
+#' order of first appearance and padded to the width [process_generate_id()]
+#' gives that group's count. All groups are numbered in one pass, so the cost
+#' follows the number of rows, not the number of groups.
+#'
+#' @param x Vector of values to number
+#' @param groups Data frame of grouping columns, one row per element of `x`
+#' @param prefix Text to put before each id
+#' @return Character vector of ids, `NA` where `x` is `NA`
+#' @noRd
+process_generate_id_by_group <- function(x, groups, prefix = "") {
+
+  out <- rep(NA_character_, length(x))
+  ok <- !is.na(x)
+  if (!any(ok)) return(out)
+
+  group <- vctrs::vec_group_id(groups)[ok]
+  # Each distinct (group, value) pair, numbered in order of first appearance
+  pair <- vctrs::vec_group_id(vctrs::data_frame(group = group, x = x[ok]))
+  pair_group <- group[!duplicated(pair)]
+
+  # A pair's position among its group's pairs, keeping their order
+  o <- order(pair_group, method = "radix")
+  rank <- integer(length(pair_group))
+  rank[o] <- sequence(rle(pair_group[o])$lengths)
+
+  # Padding as `process_generate_id()` sets it, from the group's count
+  n <- tabulate(pair_group)
+  width <- as.integer(pmax(2, ceiling(log10(n[group]))))
+
+  out[ok] <- sprintf("%s%0*d", prefix, width, rank[pair])
+  out
 }
 
 #' Function to generate sequence of integer ids for methods
@@ -1309,6 +1388,15 @@ process_flag_excluded_observations <- function(data, metadata) {
 #'
 #' @return Vector of logical values
 util_check_disallowed_chars <- function(object) {
+
+  # A character is disallowed when one of its bytes is `0x7F` or above, which
+  # for text can be found for the whole vector at once
+  if (is.character(object) && length(object) > 0) {
+    disallowed <- stringi::stri_enc_isascii(object) %in% FALSE |
+      grepl("\177", object, fixed = TRUE, useBytes = TRUE)
+    names(disallowed) <- names(object)
+    return(disallowed)
+  }
 
   f <- function(x) {
 

@@ -292,8 +292,15 @@ dataset_test_worker <-
           "collection_date",
           info = sprintf("%s\tdataset - the `custom_R_code` field must be followed by `collection_date`", red(f))
         )
-        # Apply custom manipulations
-        test_expect_no_error(data <- process_custom_code(txt)(data), info = paste0(red(f), "\t`custom_R_code`"))
+        # Apply custom manipulations. The build below starts from this result
+        custom_code_ran <- FALSE
+        test_expect_no_error(
+          {
+            data <- process_custom_code(txt)(data)
+            custom_code_ran <- TRUE
+          },
+          info = paste0(red(f), "\t`custom_R_code`")
+        )
 
         ## Source
         test_expect_list_names_valid(metadata[["source"]], info = sprintf("%s\tsource", red(f)), label = "field names")
@@ -1293,7 +1300,9 @@ dataset_test_worker <-
               unit_conversions,
               schema,
               resource_metadata,
-              taxon_list
+              taxon_list,
+              data = if (custom_code_ran) data,
+              custom_R_code = txt
             ),
             info = sprintf("%s\tbuilding dataset", red(dataset_id)))
 
