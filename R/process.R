@@ -701,11 +701,8 @@ process_create_observation_id <- function(data, metadata) {
 
   # Create final `individual_id` within each species and population
   # (as identified by their segment numbers)
-  # The function `process_generate_id` ensures that values with the same
-  # `parsing_id`/`individual_id` are given the same value
-  # Numbered within each taxon and population in one pass over the table: a
-  # grouped `mutate()` ran `process_generate_id()` once per group, and a
-  # dataset with a location per record has about as many groups as rows
+  # Individuals are numbered within each taxon and population; rows with the
+  # same `individual_id` there get the same id
   ind_id <- process_generate_id_by_group(
     data[["individual_id"]], data[c("taxon_name", "population_id")]
   )
@@ -820,11 +817,10 @@ process_generate_id <- function(x, prefix, sort = FALSE) {
 
 #' Generate ids within groups
 #'
-#' Gives the same result as calling `process_generate_id(x, prefix)` on each
-#' group's values of `x` separately: within a group, the distinct non-`NA`
-#' values are numbered in order of first appearance and padded to the width
-#' `process_generate_id()` gives that group's count. Done for all groups at
-#' once, so the cost follows the number of rows, not the number of groups.
+#' Within each group, the distinct non-`NA` values of `x` are numbered in
+#' order of first appearance and padded to the width [process_generate_id()]
+#' gives that group's count. All groups are numbered in one pass, so the cost
+#' follows the number of rows, not the number of groups.
 #'
 #' @param x Vector of values to number
 #' @param groups Data frame of grouping columns, one row per element of `x`

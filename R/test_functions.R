@@ -283,10 +283,8 @@ test_expect_allowed_text <- function(object, is_data = FALSE, is_col_names = FAL
 #' %>% simplify2array()` returns, wherever `test_expect_allowed_text()` reads
 #' it. Only a character held in bytes from `0x7F` up can be disallowed, so
 #' `check_disallowed_chars()` runs only on the elements holding such a byte,
-#' found in one vectorised pass; the rest are `FALSE`. A data file or
-#' `locations.csv` is checked line by line or value by value, and running the
-#' per-character check on every one of a million lines took most of
-#' `dataset_test()`'s time.
+#' found in one vectorised pass; the rest are `FALSE`. Data files are checked
+#' line by line, so most elements contain no such byte.
 #'
 #' When every element splits into the same number of characters, more than
 #' one, `simplify2array()` returns a matrix, and then `test_expect_allowed_text()`
@@ -611,9 +609,8 @@ test_build_dataset <- function(
 #' `process_custom_code()` treats the two alike and the build can start from
 #' the test's result. Otherwise the build reads the file itself.
 #'
-#' The build then runs the code once rather than twice. The result is the same
-#' for code that depends only on the data, as a reproducible build requires;
-#' code that draws random numbers or keeps state between runs is run once.
+#' The code is therefore run once per test. Code that depends on anything but
+#' the data, such as random numbers or state kept between runs, is not supported.
 #'
 #' @param data The test's data after `custom_R_code`, or `NULL` if the code
 #'   failed or was not run

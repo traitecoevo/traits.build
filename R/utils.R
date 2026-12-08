@@ -1946,8 +1946,7 @@ util_drop_unknown_collection_date_start <- function(x) {
 #' Check distinct `collection_date` values, all at once
 #'
 #' The rules of [util_collection_date_is_valid()], applied to the whole vector
-#' in one pass rather than value by value: a herbarium dataset has tens of
-#' thousands of distinct dates, and parsing each separately took seconds.
+#' in one pass.
 #'
 #' @param values Character vector, without `NA`
 #' @return Logical vector the length of `values`

@@ -293,7 +293,6 @@ dataset_test_worker <-
           info = sprintf("%s\tdataset - the `custom_R_code` field must be followed by `collection_date`", red(f))
         )
         # Apply custom manipulations. The build below starts from this result
-        # rather than reading the data and running the code a second time
         custom_code_ran <- FALSE
         test_expect_no_error(
           {
