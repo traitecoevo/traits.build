@@ -19,7 +19,10 @@ table with number of new taxa added for each trait
 }
 \description{
 Function to indicate how many new taxa by trait combinations are added with a dataset.
-Only accepted species and infraspecific taxa are counted.
+Only accepted taxa at the rank of species or below are counted: by default
+species, subspecies, variety and form, unless the database sets
+\code{species_or_below_ranks} in the \code{metadata} block of its \code{config/metadata.yml}
+(see \code{\link[=util_species_or_below_ranks]{util_species_or_below_ranks()}}).
 }
 \details{
 Which names are accepted is read from \code{resources$APC} when \code{resources} is

@@ -4,6 +4,7 @@
 
 - **A dataset's data, and its locations, can be Parquet** (#345). A dataset holds its data in `data.csv`, in `data.parquet`, or in a folder `data.parquet/` whose `.parquet` files are read together in the order of their names, so that a group of traits added later is a new file and leaves the others as they are. `locations:` may name a `.parquet` file as it names a `.csv` one. Parquet keeps a large table small: 1.83 million plant heights from herbarium labels are 481 MB as CSV and 88 MB as Parquet. Reading and writing it needs the small `nanoparquet` package (no system dependencies), now in `Suggests`. `dataset_data_file()` finds a dataset's data, and every function that read `data.csv` (the build, `dataset_test()`, `build_setup_pipeline()` and its pipelines, the `metadata_*()` helpers) reads any of the three. CSV datasets are unchanged.
 - **`custom_R_code` can name an R file** (#345). `custom_R_code: custom_R_code.R` reads the code from that file beside `metadata.yml`. The file's code is parsed as written, so unlike code written inline it can hold comments and line breaks; it is evaluated as before, and the value of its last expression is the data. `dataset_test()` checks the file, pipelines rebuild the dataset when it changes, and `write_metadata()` keeps the reference.
+- **A database can say which ranks count as a species or below** (#225). `dataset_new_taxa_trait_combinations()`, and so the dataset report, counts the taxon by trait combinations a dataset adds for accepted taxa at the ranks species, subspecies, variety and form. That list was written into the function; it is now the default held in the schema, and a database whose taxon list writes its ranks differently sets its own as `species_or_below_ranks` in the `metadata` block of `config/metadata.yml`, such as `species_or_below_ranks: [species, subspecies]`. A database that sets nothing is reported as before.
 
 ## Improvements
 
@@ -13,6 +14,10 @@
 
 - **`zenodo_deposit()` no longer stops on, or loses, funding that is not in Zenodo's vocabulary of awards** (#344). An award typed into Zenodo's web form on an earlier version (AusTraits' three ARDC awards) is listed by Zenodo's deposition API but refused when written back, so adding a version to such a record failed with `HTTP 400 Invalid value 038sjwq14::DP720A`. These awards are now left out of that request and written through the InvenioRDM API of the same server, which keeps them as they were; a `funding_reference` that names one by its `funder_identifier` and `award_number` keeps it too.
 - **Editing `R/custom_R_code.R` now rebuilds the datasets in the `targets` and `remake` pipelines.** `dataset_process()` sources that file of shared functions before running a dataset's `custom_R_code`, but no pipeline tracked it, so an edited function left every built dataset as it was. Every dataset now depends on it; all of them, rather than only those whose code calls the function, because a list worked out when the pipeline file is written goes stale as datasets' code changes.
+
+## Internal
+
+- `dataset_update_taxonomy()` no longer works out a shortened name for each taxon from a list of botanical ranks (#225). The name had been dropped without being used since #111, when the taxon list began to be joined on the full `taxon_name`, so the list decided nothing and no build changes. The internal `util_name_to_match_to()` is removed with it. Two inputs no database uses now behave differently: a taxon list without a `taxon_rank` column builds, where it stopped with "replacement has length zero", and a taxon list column called `name_to_match_to` is kept in `taxa` like any other, where it was dropped.
 
 # traits.build 3.0.0
 
